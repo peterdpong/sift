@@ -1,8 +1,10 @@
 import { createInterface } from 'node:readline';
 import { HostService } from './host';
+import { hasPendingHistories } from './threads';
 const host = new HostService();
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 let closing = false;
+let pending = 0;
 
 function respond(id: number | null, result?: unknown, error?: string) {
   if (!closing) {
@@ -27,19 +29,42 @@ lines.on('line', (line) => {
     }
 
     id = request.id;
-    void host.call(request.method, request.params).then(
-      (result) => respond(id, result),
-      (error) => respond(id, undefined, error.message),
-    );
+    pending++;
+    void host
+      .call(request.method, request.params)
+      .then(
+        (result) => respond(id, result),
+        (error) => respond(id, undefined, error.message),
+      )
+      .finally(() => {
+        pending--;
+      });
   } catch (error: any) {
     respond(id, undefined, error.message);
   }
 });
 
 function shutdown() {
+  if (closing) {
+    return;
+  }
   closing = true;
   host.close();
-  process.exit(0);
+  // Give provider process groups time to terminate and remove clean worktrees.
+  const deadline = Date.now() + 8000;
+  const timer = setInterval(() => {
+    if (
+      (!pending &&
+        !hasPendingHistories() &&
+        ![...host.runner.runs.values()].some(
+          (run) => run.status === 'running',
+        )) ||
+      Date.now() > deadline
+    ) {
+      clearInterval(timer);
+      process.exit(0);
+    }
+  }, 100);
 }
 
 lines.on('close', shutdown);

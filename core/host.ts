@@ -1,3 +1,7 @@
+import { providers } from './agents';
+import { preparePrompt } from './agents/prompt';
+import { AgentRunner } from './agents/runner';
+import { flushRunHistory } from './threads';
 import {
   inspect,
   filePatch,
@@ -20,9 +24,11 @@ import {
   workingTrees,
   type WorkingTreeState,
 } from './git';
-import { readReviewState, updateReviewState } from './review-state';
+import { addComment, readReviewState, updateReviewState } from './review-state';
 import { ReviewCache } from './review-cache';
 import type {
+  AgentRequest,
+  AgentRun,
   Checkout,
   CommitPage,
   FilePatch,
@@ -33,6 +39,7 @@ import type {
   ReviewPatch,
   ReviewRequest,
   ReviewState,
+  Selection,
 } from './types';
 
 type HostParams = {
@@ -71,10 +78,26 @@ type HostParams = {
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
   deleteBranch: { repo: string; branch: string; force?: boolean };
+  comment: {
+    review: ReviewRequest;
+    selection: Selection;
+    body: string;
+    digest?: string;
+  };
+  archiveThread: { review: ReviewRequest; id: string; archived?: boolean };
+  deleteComment: { review: ReviewRequest; id: string };
+  prompt: AgentRequest;
+  run: AgentRequest;
+  runStatus: { id: string };
+  cancel: { id: string };
+  approve: { id: string; approvalId: string; allow: boolean };
 };
 
 type HostResults = {
-  init: { initial: ReviewRequest | undefined };
+  init: {
+    initial: ReviewRequest | undefined;
+    providers: Awaited<ReturnType<typeof providers>>;
+  };
   checkouts: (Checkout | null)[];
   workingTrees: (WorkingTreeState | null)[];
   localQueue: LocalQueue;
@@ -103,6 +126,14 @@ type HostResults = {
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
   deleteBranch: DeleteBranchResult;
+  comment: ReviewState;
+  archiveThread: ReviewState;
+  deleteComment: ReviewState;
+  prompt: { prompt: string };
+  run: AgentRun;
+  runStatus: AgentRun;
+  cancel: true;
+  approve: true;
 };
 
 type HostMethod = keyof HostParams;
@@ -127,6 +158,11 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'mergeMethods',
   'pullRequestAction',
   'deleteBranch',
+  'comment',
+  'archiveThread',
+  'deleteComment',
+  'prompt',
+  'run',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -140,6 +176,7 @@ function repoOf(params: unknown): unknown {
 }
 
 export class HostService {
+  readonly runner = new AgentRunner();
   private closed = false;
   private reviewCache = new ReviewCache();
   constructor(readonly initial?: ReviewRequest) {}
@@ -164,7 +201,7 @@ export class HostService {
     let result: HostResults[HostMethod];
     switch (method) {
       case 'init':
-        result = { initial: this.initial };
+        result = { initial: this.initial, providers: await providers() };
         break;
       case 'checkouts':
         result = await checkouts(p.repos);
@@ -299,6 +336,60 @@ export class HostService {
       case 'deleteBranch':
         result = await deleteBranch(p.repo, p.branch, p.force === true);
         break;
+      case 'comment':
+        result = await addComment(
+          await inspect(p.review),
+          p.selection,
+          p.body,
+          p.digest,
+        );
+        break;
+      case 'archiveThread':
+        result = await updateReviewState(
+          await inspect(p.review),
+          (s) => {
+            const thread = s.threads.find((t) => t.id === p.id);
+            if (thread?.kind !== 'question') {
+              throw new Error('Question thread not found.');
+            }
+            thread.archived = p.archived !== false;
+          },
+          false,
+        );
+        break;
+      case 'deleteComment':
+        result = await updateReviewState(await inspect(p.review), (s) => {
+          s.comments = s.comments.filter((c) => c.id !== p.id);
+        });
+        break;
+      case 'prompt':
+        result = { prompt: (await preparePrompt(p)).prompt };
+        break;
+      case 'run': {
+        const run = await this.runner.start(p);
+        if (this.closed) {
+          this.runner.cancel(run.id);
+        }
+        result = run;
+        break;
+      }
+      case 'runStatus': {
+        await flushRunHistory(p.id);
+        const run = this.runner.runs.get(p.id);
+        if (!run) {
+          throw new Error('This run is no longer available.');
+        }
+        result = run;
+        break;
+      }
+      case 'cancel':
+        this.runner.cancel(p.id);
+        result = true;
+        break;
+      case 'approve':
+        this.runner.respondToApproval(p.id, p.approvalId, p.allow);
+        result = true;
+        break;
       default:
         throw new Error('Unknown action.');
     }
@@ -308,5 +399,6 @@ export class HostService {
   close() {
     this.closed = true;
     this.reviewCache.clear();
+    this.runner.stopAll();
   }
 }

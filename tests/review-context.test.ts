@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { runGitText as git, inspect } from '../core/git';
+import { runGitText as git, inspect, filePatch } from '../core/git';
 import {
   readReviewState,
   addComment,
@@ -85,6 +85,25 @@ test('blocks edits against another checkout and against unseen dirty changes', a
   await assert.rejects(
     preparePrompt({ review: other, provider: 'codex', mode: 'apply' }),
     /checkout of the reviewed branch/,
+  );
+});
+
+test('rejects stale selection while queuing a working-tree comment', async (t) => {
+  const r = { ...(await fixture(t)), mode: 'working' as const };
+  const review = await inspect(r);
+  const old = await filePatch(review, 'app.ts');
+  await writeFile(path.join(r.repo, 'app.ts'), 'changed\n');
+  await assert.rejects(
+    addComment(await inspect(r), selection, 'Fix', old.digest),
+    /changed since you selected/,
+  );
+});
+
+test('comments on lines outside the diff are rejected', async (t) => {
+  const review = await inspect(await fixture(t));
+  await assert.rejects(
+    addComment(review, { ...selection, start: 999, end: 1000 }, 'No such line'),
+    /not present/,
   );
 });
 
