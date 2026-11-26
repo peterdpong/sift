@@ -22,6 +22,7 @@ import {
 } from './git';
 import { readReviewState, updateReviewState } from './review-state';
 import { ReviewCache } from './review-cache';
+import { checkConnections, type ConnectionStatus } from './connections';
 import type {
   Checkout,
   CommitPage,
@@ -66,6 +67,7 @@ type HostParams = {
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
   deleteBranch: { repo: string; branch: string; force?: boolean };
+  connections: void;
 };
 
 type HostResults = {
@@ -98,13 +100,15 @@ type HostResults = {
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
   deleteBranch: DeleteBranchResult;
+  connections: ConnectionStatus[];
 };
 
 type HostMethod = keyof HostParams;
 
 type HostCall =
   | { [M in HostMethod]: [method: M, params: HostParams[M]] }[HostMethod]
-  | [method: 'init'];
+  | [method: 'init']
+  | [method: 'connections'];
 
 const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'localQueue',
@@ -139,6 +143,7 @@ export class HostService {
   private reviewCache = new ReviewCache();
   constructor(readonly initial?: ReviewRequest) {}
   call(method: 'init'): Promise<HostResults['init']>;
+  call(method: 'connections'): Promise<HostResults['connections']>;
   call<M extends HostMethod>(
     method: M,
     params: HostParams[M],
@@ -294,6 +299,9 @@ export class HostService {
         break;
       case 'deleteBranch':
         result = await deleteBranch(p.repo, p.branch, p.force === true);
+        break;
+      case 'connections':
+        result = await checkConnections();
         break;
       default:
         throw new Error('Unknown action.');
