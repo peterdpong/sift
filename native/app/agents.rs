@@ -1,5 +1,6 @@
 use super::*;
 use crate::theme::*;
+use crate::workspace_state::extract_pr_number;
 use controls::*;
 use gpui_kit::component::input::TextareaState;
 use std::time::Duration;
@@ -17,7 +18,16 @@ pub(super) struct Agents {
     pub(super) drafts: HashMap<String, String>,
     pub(super) prompt_kind: PromptKind,
     pub(super) open_thread: Option<String>,
+    pub(super) filter: ThreadFilter,
+    pub(super) this_file: bool,
     pub(super) reply: Entity<TextareaState>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ThreadFilter {
+    All,
+    Changes,
+    Archived,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +93,8 @@ impl Agents {
             drafts: HashMap::new(),
             prompt_kind: PromptKind::Ask,
             open_thread: None,
+            filter: ThreadFilter::All,
+            this_file: false,
             reply: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(2)
@@ -105,6 +117,45 @@ impl Agents {
                     .requests
                     .get(id)
                     .is_some_and(|request| request.repo == repo)
+        })
+    }
+
+    fn running(&self, matches: impl Fn(&ReviewRequest) -> bool) -> bool {
+        self.runs
+            .iter()
+            .any(|(id, run)| run.is_active() && self.requests.get(id).is_some_and(&matches))
+    }
+
+    pub(super) fn running_for(&self, tab: &ReviewRequest) -> bool {
+        let tab = tab.clone().for_tab();
+        self.running(|request| {
+            let request = request.clone().for_tab();
+            request.repo == tab.repo
+                && request.mode == tab.mode
+                && request.base == tab.base
+                && request.head == tab.head
+        })
+    }
+
+    pub(super) fn running_on_branch(&self, repo: &str, branch: &LocalBranchItem) -> bool {
+        self.running(|request| {
+            request.repo == repo
+                && request.mode.as_deref() != Some("working")
+                && request
+                    .head
+                    .as_ref()
+                    .is_some_and(|head| head == &branch.ref_name || head == &branch.name)
+        })
+    }
+
+    pub(super) fn running_on_pull_request(&self, repo: &str, number: usize) -> bool {
+        self.running(|request| {
+            request.repo == repo
+                && request
+                    .head
+                    .as_deref()
+                    .and_then(extract_pr_number)
+                    .is_some_and(|found| found == number.to_string())
         })
     }
 
@@ -728,6 +779,84 @@ impl Sift {
         );
     }
 
+    pub(super) fn thread_matches_file(&self, thread: &ReviewThread, file: &str) -> bool {
+        thread
+            .target
+            .as_ref()
+            .is_some_and(|target| target.selection.path == file)
+            || thread
+                .changes()
+                .iter()
+                .any(|change| change.selection.path == file)
+    }
+
+    pub(super) fn thread_count(&self, file: Option<&str>) -> usize {
+        let threads = self
+            .state
+            .threads
+            .iter()
+            .filter(|thread| {
+                !thread.is_archived() && file.is_none_or(|file| self.thread_matches_file(thread, file))
+            })
+            .count();
+        let queued = self
+            .state
+            .comments
+            .iter()
+            .filter(|comment| {
+                comment.status == "queued" && file.is_none_or(|file| comment.selection.path == file)
+            })
+            .count();
+        threads + queued
+    }
+
+    pub(super) fn thread_counts(&self) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        for thread in self.state.threads.iter().filter(|thread| !thread.is_archived()) {
+            let mut paths: Vec<_> = thread
+                .target
+                .iter()
+                .map(|target| target.selection.path.clone())
+                .chain(
+                    thread
+                        .changes()
+                        .iter()
+                        .map(|change| change.selection.path.clone()),
+                )
+                .filter(|path| !path.is_empty())
+                .collect();
+            paths.sort();
+            paths.dedup();
+            for path in paths {
+                *counts.entry(path).or_default() += 1;
+            }
+        }
+        for comment in &self.state.comments {
+            if comment.status == "queued" {
+                *counts.entry(comment.selection.path.clone()).or_default() += 1;
+            }
+        }
+        counts
+    }
+
+    pub(super) fn archive_thread(
+        &mut self,
+        id: String,
+        archived: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if archived && self.agents.open_thread.as_ref() == Some(&id) {
+            self.toggle_thread(id.clone(), window, cx);
+        }
+        self.update_review_state(
+            "archiveThread",
+            json!({ "id": id, "archived": archived }),
+            window,
+            cx,
+        );
+    }
+
     pub(super) fn thread_is_current(&self, thread: &ReviewThread) -> bool {
         self.review.as_ref().is_some_and(|review| {
             thread.head_sha == review.head_sha && thread.merge_base == review.merge_base
@@ -943,6 +1072,7 @@ mod tests {
     use crate::diff::{DiffFile, DiffLineRange, DiffSide};
     use crate::model::*;
     use gpui_kit::{App, TestAppContext, VisualTestContext};
+    use std::collections::HashMap;
 
     fn last_toast(app: &Sift, cx: &App) -> Option<String> {
         let toasts = app.toasts.read(cx).active();
@@ -1427,5 +1557,84 @@ mod tests {
             cx.update(|_, cx| last_toast(view.read(cx), cx)).as_deref(),
             Some("This conversation refers to an earlier version of the file.")
         );
+    }
+
+    #[gpui::test]
+    fn filters_narrow_threads_and_files_show_their_counts(cx: &mut TestAppContext) {
+        use super::ThreadFilter;
+
+        let (view, cx) = app(cx, |app| {
+            reviewing(app);
+            let on_a = Some(comment("c", 2, 2, "sent", "current").selection);
+            let mut other = comment("o", 1, 1, "sent", "current").selection;
+            other.path = "b.rs".into();
+            let question = thread("question", on_a.clone(), "current");
+            let mut change = thread("change", on_a, "current");
+            change.kind = ReviewThreadKind::Change { changes: vec![] };
+            let mut elsewhere = thread("elsewhere", Some(other), "current");
+            elsewhere.updated_at = "1".into();
+            let mut archived = thread("archived", None, "");
+            archived.kind = ReviewThreadKind::Question { archived: true };
+            app.state.threads = vec![question, change, elsewhere, archived];
+            app.state.comments = vec![comment("queued", 3, 3, "queued", "current")];
+            app.agents.panel_open = true;
+        });
+        cx.update(|_, cx| {
+            crate::app::init(cx);
+            view.update(cx, |app, cx| {
+                let file = File {
+                    path: "a.rs".into(),
+                    status: "M".into(),
+                    added: 1,
+                    removed: 1,
+                };
+                app.file_list
+                    .update(cx, |list, cx| list.update_files(&[file], cx));
+            })
+        });
+        draw(cx);
+        let shown = |cx: &mut VisualTestContext| {
+            [
+                ("question", "thread-question"),
+                ("change", "thread-change"),
+                ("elsewhere", "thread-elsewhere"),
+                ("archived", "thread-archived"),
+            ]
+            .into_iter()
+            .filter(|(_, selector)| cx.debug_bounds(selector).is_some())
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(cx), ["question", "change", "elsewhere"]);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).thread_counts()),
+            HashMap::from([("a.rs".into(), 3), ("b.rs".into(), 1)])
+        );
+        assert!(cx.debug_bounds("thread-count-a.rs").is_some());
+
+        let filter = |value, this_file, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                view.update(cx, |app, cx| {
+                    app.agents.filter = value;
+                    app.agents.this_file = this_file;
+                    cx.notify();
+                })
+            });
+            draw(cx);
+        };
+        filter(ThreadFilter::Changes, false, cx);
+        assert_eq!(shown(cx), ["change"]);
+        filter(ThreadFilter::All, true, cx);
+        assert_eq!(shown(cx), ["question", "change"]);
+        filter(ThreadFilter::Archived, false, cx);
+        assert_eq!(shown(cx), ["archived"]);
+
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("cmd-shift-b");
+        draw(cx);
+        assert!(cx.debug_bounds("agent-panel").is_none());
     }
 }

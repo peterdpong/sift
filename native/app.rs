@@ -85,6 +85,7 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("cmd-o", OpenProject, Some("Sift")),
         KeyBinding::new("cmd-r", Refresh, Some("Sift")),
         KeyBinding::new("cmd-b", ToggleSidebar, Some("Sift")),
+        KeyBinding::new("cmd-shift-b", ToggleAgentPanel, Some("Sift")),
         KeyBinding::new("alt-down", NextFile, Some("Sift")),
         KeyBinding::new("alt-up", PreviousFile, Some("Sift")),
         KeyBinding::new("cmd-shift-v", MarkViewed, Some("Sift")),

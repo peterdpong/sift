@@ -13,8 +13,9 @@ use crate::workspace_state::{Project, ReviewTab, TabKind, extract_pr_number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Button as BaseButton, Popover, motion};
 use gpui_kit::component::{
-    Icon, Sizable,
+    Icon, Sizable, Size,
     input::{Input, InputEvent, InputState},
+    spinner::Spinner,
     text::{TextView, TextViewStyle},
 };
 use gpui_kit::prelude::*;
@@ -403,6 +404,24 @@ fn row_more_button(
                     this.toggle_row_menu(target.clone(), event.position(), window, cx);
                 })),
         )
+}
+
+/// A row's icon, or a spinner while an agent works on its review.
+fn queue_row_icon(icon: IconName, color: u32, running: bool) -> AnyElement {
+    if running {
+        div()
+            .size(px(14.))
+            .flex_shrink_0()
+            .debug_selector(|| "queue-row-running".into())
+            .child(Spinner::new().with_size(Size::Small))
+            .into_any_element()
+    } else {
+        Icon::new(icon)
+            .size(px(14.))
+            .flex_shrink_0()
+            .text_color(rgb(color))
+            .into_any_element()
+    }
 }
 
 fn queue_row_button(
@@ -2340,10 +2359,11 @@ impl Sift {
                             queue_row_button(
                                 "queue-working-tree",
                                 wt_label,
-                                Icon::new(IconName::MonitorDot)
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(if item.dirty { p.blue } else { p.muted })),
+                                queue_row_icon(
+                                    IconName::MonitorDot,
+                                    if item.dirty { p.blue } else { p.muted },
+                                    self.agents.running_for(request),
+                                ),
                                 wt_trailing,
                             )
                             .aria_selected(wt_active)
@@ -2520,10 +2540,11 @@ impl Sift {
                             queue_row_button(
                                 SharedString::from(format!("queue-pr-btn-{pr_number}")),
                                 pr.title.clone(),
-                                Icon::new(icon_name)
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(icon_color)),
+                                queue_row_icon(
+                                    icon_name,
+                                    icon_color,
+                                    self.agents.running_on_pull_request(repo, pr.number),
+                                ),
                                 Some(trailing),
                             )
                             .disabled(importing)
@@ -2626,14 +2647,11 @@ impl Sift {
                             queue_row_button(
                                 SharedString::from(format!("queue-branch-btn-{index}")),
                                 branch.name.clone(),
-                                Icon::new(IconName::GitBranch)
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(if branch.current {
-                                        p.text
-                                    } else {
-                                        p.muted
-                                    })),
+                                queue_row_icon(
+                                    IconName::GitBranch,
+                                    if branch.current { p.text } else { p.muted },
+                                    self.agents.running_on_branch(repo, branch),
+                                ),
                                 trailing,
                             )
                             .aria_selected(branch_active)
@@ -2702,10 +2720,7 @@ impl Sift {
                         queue_row_button(
                             SharedString::from(format!("tab-{id}")),
                             tab.label.clone(),
-                            Icon::new(icon)
-                                .size(px(14.))
-                                .flex_shrink_0()
-                                .text_color(rgb(p.muted)),
+                            queue_row_icon(icon, p.muted, self.agents.running_for(&tab.request)),
                             None,
                         )
                         .aria_selected(active)
