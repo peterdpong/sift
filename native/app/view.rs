@@ -107,7 +107,13 @@ impl Render for Sift {
                             .flex_1()
                             .min_h_0()
                             .child(self.file_list.clone())
-                            .child(self.diff.clone()),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(self.diff.clone().cached(StyleRefinement::default().size_full())),
+                            ),
                     )
                     .into_any_element()
             } else {
