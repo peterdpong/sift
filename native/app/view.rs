@@ -1888,6 +1888,7 @@ mod tests {
     #[gpui::test]
     fn connections_section_lists_tool_status(cx: &mut TestAppContext) {
         use crate::app::connections::{ConnectionState, ConnectionStatus};
+        use crate::app::controls::HEADER_PILL_HEIGHT;
         use crate::app::settings_modal::SettingsSection;
 
         cx.update(|cx| {
@@ -1898,6 +1899,16 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| fixture(window, cx));
         cx.update(|window, cx| {
             view.update(cx, |app, cx| {
+                app.open_settings(window, cx);
+                app.settings_section = SettingsSection::General;
+            })
+        });
+        draw(cx);
+        let general_modal = cx.debug_bounds("settings-modal").unwrap();
+        let general_heading = cx.debug_bounds("settings-section-heading").unwrap();
+
+        cx.update(|_, cx| {
+            view.update(cx, |app, cx| {
                 app.connections.statuses = Some(Ok(vec![ConnectionStatus {
                     id: "gh".into(),
                     name: "GitHub CLI".into(),
@@ -1907,12 +1918,26 @@ mod tests {
                     account: None,
                     detail: Some("Run gh auth login in a terminal.".into()),
                 }]));
-                app.open_settings(window, cx);
                 app.settings_section = SettingsSection::Connections;
+                cx.notify();
             })
         });
         draw(cx);
-        assert!(cx.debug_bounds("settings-modal").is_some());
+        let connections_modal = cx.debug_bounds("settings-modal").unwrap();
+        let connections_heading = cx.debug_bounds("settings-section-heading").unwrap();
+        assert_eq!(
+            connections_heading.origin.x - connections_modal.origin.x,
+            general_heading.origin.x - general_modal.origin.x
+        );
+        assert_eq!(
+            connections_heading.origin.y - connections_modal.origin.y,
+            general_heading.origin.y - general_modal.origin.y
+        );
+        assert_eq!(connections_heading.size.height, general_heading.size.height);
+
+        let refresh = cx.debug_bounds("check-connections").unwrap();
+        assert_eq!(refresh.size.width, px(HEADER_PILL_HEIGHT));
+        assert_eq!(refresh.size.height, px(HEADER_PILL_HEIGHT));
         assert!(cx.debug_bounds("connection-gh").is_some());
     }
 }

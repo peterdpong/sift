@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 const SETTINGS_WIDTH: f32 = 560.;
 const SETTINGS_NAV_WIDTH: f32 = 150.;
-pub(super) const SETTINGS_ROW_HEIGHT: f32 = 44.;
+const SETTINGS_ROW_HEIGHT: f32 = 44.;
 const SEGMENT_HEIGHT: f32 = HEADER_PILL_HEIGHT - 4.;
 const THEME_CARD_WIDTH: f32 = 116.;
 const THEME_PREVIEW_HEIGHT: f32 = 68.;
@@ -357,8 +357,11 @@ fn mock_window(p: &Palette) -> Div {
         )
 }
 
-fn section_heading(label: &'static str) -> Div {
-    popover_section_heading(label).pt(px(UI_SPACING)).pb(px(4.))
+pub(super) fn section_heading(label: &'static str) -> Div {
+    popover_section_heading(label)
+        .debug_selector(|| "settings-section-heading".into())
+        .pt(px(UI_SPACING))
+        .pb(px(4.))
 }
 
 fn setting_row(label: &'static str, control: impl IntoElement) -> Div {

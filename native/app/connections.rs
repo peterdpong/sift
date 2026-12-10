@@ -1,5 +1,5 @@
 use super::controls::*;
-use super::settings_modal::SETTINGS_ROW_HEIGHT;
+use super::settings_modal::section_heading;
 use super::*;
 use crate::theme::*;
 use gpui_kit::{assets::IconName, component::Icon};
@@ -97,23 +97,15 @@ impl Sift {
             .text_size(px(12.))
             .child(
                 row()
-                    .h(px(SETTINGS_ROW_HEIGHT))
                     .justify_between()
+                    .child(section_heading("Command-line tools Sift uses"))
                     .child(
-                        div()
-                            .text_color(rgb(palette().muted))
-                            .child("Command-line tools Sift uses"),
-                    )
-                    .child(
-                        pill_button(
+                        icon_button(
                             "check-connections",
-                            if checking {
-                                "Checking…"
-                            } else {
-                                "Check again"
-                            },
-                            None,
+                            if checking { "Checking…" } else { "Refresh" },
+                            IconName::RefreshCw,
                         )
+                        .debug_selector(|| "check-connections".into())
                         .disabled(checking)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.check_connections(window, cx)),
@@ -123,12 +115,17 @@ impl Sift {
             .map(|d| match &self.connections.statuses {
                 None => d.child(connection_note("Checking…")),
                 Some(Err(error)) => d.child(connection_note(error.clone())),
-                Some(Ok(statuses)) => d.children(statuses.iter().map(connection_row)),
+                Some(Ok(statuses)) => d.children(
+                    statuses
+                        .iter()
+                        .enumerate()
+                        .map(|(index, status)| connection_row(index, status)),
+                ),
             })
     }
 }
 
-fn connection_row(status: &ConnectionStatus) -> Div {
+fn connection_row(index: usize, status: &ConnectionStatus) -> Div {
     let (badge, color) = status.badge();
     let id = status.id.clone();
     row()
@@ -136,8 +133,9 @@ fn connection_row(status: &ConnectionStatus) -> Div {
         .items_start()
         .gap(px(10.))
         .py(px(10.))
-        .border_t_1()
-        .border_color(rgb(palette().border))
+        .when(index > 0, |d| {
+            d.border_t_1().border_color(rgb(palette().border))
+        })
         .child(
             Icon::new(if status.id == "gh" {
                 IconName::Github
@@ -193,8 +191,6 @@ fn connection_row(status: &ConnectionStatus) -> Div {
 fn connection_note(text: impl Into<SharedString>) -> Div {
     div()
         .py(px(10.))
-        .border_t_1()
-        .border_color(rgb(palette().border))
         .text_color(rgb(palette().muted))
         .child(text.into())
 }
