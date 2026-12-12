@@ -12,8 +12,195 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { AgentRunner } from '../core/agents/runner';
+import { createSampleRepo } from './sample-repo';
+import { runGitText as git } from '../core/git';
 import { claude, claudeAdapter, claudeOptions } from '../core/agents/claude';
 import type { ProviderTurn } from '../core/agents/types';
+import { writeFakeCodex } from './fake-codex';
+
+async function until(condition: () => boolean) {
+  for (let i = 0; i < 250; i++) {
+    if (condition()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail('Timed out waiting for provider');
+}
+
+async function fixture(
+  t: any,
+  source = "text('Hello'); complete();",
+  setup = '',
+) {
+  const root = await mkdtemp(path.join(tmpdir(), 'sift-provider-'));
+  const repo = await createSampleRepo(path.join(root, 'repo'));
+  const binary = path.join(root, 'codex');
+  await writeFakeCodex(binary, source, setup);
+  const old = process.env.SIFT_CODEX_PATH;
+  process.env.SIFT_CODEX_PATH = binary;
+  t.after(async () => {
+    if (old === undefined) {
+      delete process.env.SIFT_CODEX_PATH;
+    } else {
+      process.env.SIFT_CODEX_PATH = old;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  const request = {
+    review: { repo, base: 'main', head: 'HEAD' },
+    provider: 'codex' as const,
+    mode: 'ask' as const,
+    question: 'Explain this diff',
+  };
+  return { root, repo, binary, request };
+}
+
+test('Codex resumes a thread across runners, and other questions start their own conversation', async (t) => {
+  const { repo, request } = await fixture(t);
+  const ask = async (extra: { threadId?: string } = {}) => {
+    const run = await new AgentRunner().start({ ...request, ...extra });
+    await until(() => run.status !== 'running');
+    assert.equal(run.status, 'completed');
+    // The final save adds the finished turn to the run's thread.
+    await until(() => run.thread?.turns.at(-1)?.status === 'completed');
+    return run;
+  };
+  const run = await ask();
+  assert.ok(run.sessionId);
+  const threadId = run.thread!.id;
+  const followUp = await ask({ threadId });
+  assert.equal(followUp.sessionId, run.sessionId);
+  assert.equal(followUp.thread?.turns.length, 2);
+  const unrelated = await ask();
+  assert.notEqual(unrelated.thread?.id, threadId);
+  assert.notEqual(unrelated.sessionId, run.sessionId);
+  await git(repo, [
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'new revision',
+  ]);
+  await assert.rejects(ask({ threadId }), /earlier revision/);
+});
+
+test('Codex handles early deltas, ignores other turns, and replaces partial messages', async (t) => {
+  const { request } = await fixture(
+    t,
+    `
+    event('turn/completed', { turn: { id: 'other-turn', status: 'failed' } });
+    event('item/agentMessage/delta', { itemId: 'message-fixture', delta: 'Hel' });
+    event('item/agentMessage/delta', { itemId: 'message-fixture', delta: 'lo' });
+    text('Hello!'); complete();`,
+    'globalThis.early = true;',
+  );
+  const run = await new AgentRunner().start(request);
+  await until(() => run.status !== 'running');
+  assert.equal(run.status, 'completed');
+  assert.deepEqual(
+    run.events.filter((e) => e.kind === 'message').map((e) => e.text),
+    ['Hello!'],
+  );
+});
+
+test('Ask denies permission escalation, and unknown interactions receive an error', async (t) => {
+  const { request } = await fixture(
+    t,
+    `
+    globalThis.onReply = reply => {
+      if (reply.id === 'approval') { assert.equal(reply.result.decision, 'decline'); send({ id: 'unknown', method: 'future/interaction', params: { threadId, turnId } }); }
+      else { assert.equal(reply.error.code, -32601); text('Denied safely'); complete(); }
+    };
+    send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId, turnId, command: 'touch forbidden' } });`,
+  );
+  const run = await new AgentRunner().start(request);
+  await until(() => run.status !== 'running');
+  assert.equal(run.status, 'completed');
+  assert.equal(run.approvals.length, 0);
+});
+
+test('Apply approvals are scoped to their run, wait for a decision, and cancel cleanly', async (t) => {
+  const { request, repo } = await fixture(
+    t,
+    `
+    globalThis.onReply = reply => { text(reply.result.decision); complete(); };
+    send({ id: 'approval', method: 'item/commandExecution/requestApproval', params: { threadId, turnId, command: 'npm test', reason: 'Needs access' } });`,
+  );
+  const { inspect } = await import('../core/git');
+  const { addComment, readReviewState } = await import('../core/review-state');
+  await addComment(
+    await inspect(request.review),
+    {
+      scope: 'lines',
+      path: 'src/lib/retry.ts',
+      side: 'additions',
+      start: 4,
+      end: 6,
+    },
+    'Handle cancellation',
+  );
+  const runner = new AgentRunner();
+  const run = await runner.start({
+    review: request.review,
+    provider: request.provider,
+    mode: 'apply',
+  });
+  await until(() => run.approvals.length > 0);
+  assert.equal(run.status, 'running');
+  assert.throws(
+    () => runner.respondToApproval('another-run', run.approvals[0].id, true),
+    /no longer pending/,
+  );
+  const id = run.approvals[0].id;
+  runner.respondToApproval(run.id, id, true);
+  assert.throws(
+    () => runner.respondToApproval(run.id, id, true),
+    /no longer pending/,
+  );
+  await until(() => run.status !== 'running');
+  assert.equal(run.status, 'completed');
+  assert.ok(run.events.some((e) => e.text === 'accept'));
+  await addComment(
+    await inspect(request.review),
+    {
+      scope: 'lines',
+      path: 'src/lib/retry.ts',
+      side: 'additions',
+      start: 4,
+      end: 6,
+    },
+    'Second request',
+  );
+  const stopped = await runner.start({
+    review: request.review,
+    provider: request.provider,
+    mode: 'apply',
+  });
+  await until(() => stopped.approvals.length > 0);
+  runner.cancel(stopped.id);
+  await until(() => stopped.status !== 'running');
+  assert.equal(stopped.status, 'cancelled');
+  assert.equal(stopped.approvals.length, 0);
+  assert.equal(
+    (await readReviewState(await inspect({ repo, base: 'main' }))).comments.at(
+      -1,
+    )?.status,
+    'queued',
+  );
+});
+
+test('provider exit without completion fails the turn', async (t) => {
+  const { request } = await fixture(t, "text('Partial'); process.exit(0);");
+  const run = await new AgentRunner().start(request);
+  await until(() => run.status !== 'running');
+  assert.equal(run.status, 'failed');
+  assert.ok(run.events.some((e) => e.kind === 'error'));
+});
 
 function context(
   cwd: string,
