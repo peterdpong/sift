@@ -241,6 +241,16 @@ impl Selection {
         })
     }
 
+    pub fn review() -> Self {
+        Self {
+            scope: SelectionScope::Review,
+            path: String::new(),
+            side: String::new(),
+            start: 0,
+            end: 0,
+        }
+    }
+
     pub fn file(path: impl Into<String>) -> Self {
         Self {
             scope: SelectionScope::File,

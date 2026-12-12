@@ -121,7 +121,10 @@ impl Render for Sift {
                                     .min_w_0()
                                     .h_full()
                                     .child(diff),
-                            ),
+                            )
+                            .when(self.agents.panel_open, |row| {
+                                row.child(self.agent_panel(window, cx))
+                            }),
                     )
                     .into_any_element()
             } else {
@@ -221,6 +224,12 @@ impl Render for Sift {
                         cx,
                     );
                 }
+            }))
+            .on_action(cx.listener(|this, _: &AskAgent, window, cx| {
+                this.ask_about_review(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAgentPanel, window, cx| {
+                this.toggle_agent_panel(window, cx)
             }))
             .on_action(cx.listener(|this, _: &CopyFilePath, _, cx| {
                 if let Some(path) = this.file.clone() {
@@ -358,7 +367,7 @@ pub(super) mod tests {
             loading_patches: Default::default(),
             diff,
             file_list,
-            agents: Default::default(),
+            agents: super::agents::Agents::new(window, cx),
             commit_picker: Default::default(),
             pull_requests: Default::default(),
             without_pull_request: Default::default(),
