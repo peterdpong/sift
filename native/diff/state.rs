@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
@@ -18,6 +18,7 @@ use super::{
     DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     conflict::ConflictPart,
     presentation::{FilePresentation, PresentationOptions, SyntaxHighlighters},
+    search::{SearchMatch, SearchResults},
     selection::SelectionGeometry,
 };
 
@@ -130,6 +131,11 @@ impl LayoutKey {
 struct FileRows {
     original: Vec<Option<usize>>,
     modified: Vec<Option<usize>>,
+}
+
+struct SearchFocus {
+    path: SharedString,
+    top: Option<ListOffset>,
 }
 
 /// The selected source lines of one file, resolved for membership tests.
@@ -262,6 +268,13 @@ pub struct DiffState {
     /// The list width the row-height hint was last applied at.
     hinted_width: Option<Pixels>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
+    search_query: String,
+    search: Rc<SearchResults>,
+    search_current: Option<usize>,
+    search_focus: Option<SearchFocus>,
+    /// Height of the active sticky header covering the top of the viewport, or
+    /// zero when no sticky header is shown.
+    sticky_header_height: Rc<Cell<Pixels>>,
     window: Option<WindowId>,
     /// Bumped when files or presentation options change, so a preparation
     /// started for earlier ones never installs its results.
@@ -395,6 +408,11 @@ impl DiffState {
             row_height: None,
             hinted_width: None,
             annotations: HashSet::new(),
+            search_query: String::new(),
+            search: Rc::default(),
+            search_current: None,
+            search_focus: None,
+            sticky_header_height: Rc::new(Cell::new(px(0.))),
             window: None,
             presentation_generation: 0,
             preparing: None,
@@ -636,6 +654,7 @@ impl DiffState {
         self.selection_cursor = None;
         self.selecting = false;
         self.geometry.borrow_mut().clear();
+        self.search_focus = None;
         self.rebuild(true);
         self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
         self.ensure_presentation(cx);
@@ -827,6 +846,7 @@ impl DiffState {
         if self.line_index(&position).is_none() {
             return;
         }
+        self.search_focus = None;
         if self.collapsed.remove(position.path().as_str()) {
             self.rebuild_at_anchor();
         }
@@ -836,7 +856,20 @@ impl DiffState {
         }
     }
 
-    pub(crate) fn notify_visible_file(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sticky_header_height(&self) -> &Rc<Cell<Pixels>> {
+        &self.sticky_header_height
+    }
+
+    pub(crate) fn notify_visible_file(&mut self, settling: bool, cx: &mut Context<Self>) {
+        let top = self.list.logical_scroll_top();
+        if let Some(focus) = &mut self.search_focus {
+            match focus.top {
+                None if !settling => focus.top = Some(top),
+                None => {}
+                Some(focused) if focused != top => self.search_focus = None,
+                Some(_) => {}
+            }
+        }
         let path = self.visible_file().cloned();
         if path != self.visible_file {
             self.visible_file = path.clone();
@@ -848,9 +881,16 @@ impl DiffState {
         self.header_rows.get(file).copied()
     }
 
-    /// The file containing the first visible row.
+    /// The file containing the first visible row, or the current find match
+    /// until the list scrolls away from it.
     pub fn visible_file(&self) -> Option<&SharedString> {
-        let row = self.rows.get(self.list.logical_scroll_top().item_ix)?;
+        let top = self.list.logical_scroll_top();
+        if let Some(focus) = &self.search_focus
+            && focus.top.is_none_or(|focused| focused == top)
+        {
+            return Some(&focus.path);
+        }
+        let row = self.rows.get(top.item_ix)?;
         self.files.get(row.file()).map(DiffFile::path)
     }
 
@@ -862,6 +902,7 @@ impl DiffState {
         else {
             return;
         };
+        self.search_focus = None;
         self.list.scroll_to(ListOffset {
             item_ix,
             offset_in_item: px(0.),
@@ -1293,6 +1334,7 @@ impl DiffState {
                 .or(groups.last().copied())
         };
         if let Some(ix) = target {
+            self.search_focus = None;
             self.list.scroll_to(ListOffset {
                 item_ix: ix,
                 offset_in_item: px(0.),
@@ -1384,6 +1426,140 @@ impl DiffState {
         }
         self.rows = Rc::new(rows);
         self.apply_row_height_hint();
+        self.refresh_search();
+    }
+
+    /// Highlights every match of `query` in the shown lines, ignoring ASCII
+    /// case, and reveals the first match at or below the top of the viewport.
+    pub fn set_search_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.search_query == query {
+            return;
+        }
+        self.search_query = query.to_owned();
+        self.search_current = None;
+        self.refresh_search();
+        self.reveal_search_match(false);
+        cx.notify();
+    }
+
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
+    pub fn search_match_count(&self) -> usize {
+        self.search.matches().len()
+    }
+
+    /// The index of the match last moved to, among [`Self::search_match_count`].
+    pub fn current_search_match(&self) -> Option<usize> {
+        self.search_current
+    }
+
+    /// Moves to the next match, or the previous one when `forward` is false,
+    /// wrapping at either end.
+    pub fn select_search_match(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.search.matches().len();
+        if count == 0 {
+            return;
+        }
+        self.search_current = Some(match (self.search_current, forward) {
+            (Some(current), true) => (current + 1) % count,
+            (Some(current), false) => (current + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        });
+        self.reveal_search_match(true);
+        cx.notify();
+    }
+
+    pub(crate) fn search(&self) -> &Rc<SearchResults> {
+        &self.search
+    }
+
+    /// Finds matches in the current rows, keeping the current match when it
+    /// is still shown and otherwise moving to the next one from its row.
+    fn refresh_search(&mut self) {
+        let previous: Option<(SharedString, SearchMatch)> = self.search_current.and_then(|ix| {
+            let found = self.search.matches().get(ix)?;
+            let path = self.search.file_path(found.file)?.clone();
+            Some((path, found.clone()))
+        });
+        self.search = Rc::new(SearchResults::find(
+            &self.files,
+            &self.rows,
+            self.mode,
+            &self.search_query,
+        ));
+        let matches = self.search.matches();
+        if matches.is_empty() {
+            self.search_current = None;
+            self.search_focus = None;
+            return;
+        }
+        let top = self.list.logical_scroll_top().item_ix;
+        self.search_current = previous
+            .and_then(|(path, previous)| {
+                matches
+                    .iter()
+                    .position(|found| {
+                        self.files.get(found.file).map(DiffFile::path) == Some(&path)
+                            && (found.side, found.line, &found.range)
+                                == (previous.side, previous.line, &previous.range)
+                    })
+                    .or_else(|| {
+                        self.file_ix(&path)
+                            .and_then(|_| matches.iter().position(|found| found.row >= previous.row))
+                    })
+            })
+            .or_else(|| matches.iter().position(|found| found.row >= top))
+            .or(Some(0));
+        let current_path = self
+            .search_current
+            .and_then(|ix| matches.get(ix))
+            .and_then(|found| self.files.get(found.file))
+            .map(DiffFile::path);
+        if self
+            .search_focus
+            .as_ref()
+            .is_some_and(|focus| Some(&focus.path) != current_path)
+        {
+            self.search_focus = None;
+        }
+    }
+
+    fn reveal_search_match(&mut self, always_center: bool) {
+        let current = self.search_current;
+        let Some(found) = current.and_then(|ix| self.search.matches().get(ix)) else {
+            self.search_focus = None;
+            return;
+        };
+        let row = found.row;
+        let sticky_height = self.sticky_header_height.get();
+        let top_clear = self
+            .list
+            .bounds_for_item(row)
+            .is_none_or(|bounds| bounds.top() >= self.list.viewport_bounds().top() + sticky_height);
+        let visible = self.list.item_is_above_viewport(row) == Some(false)
+            && self.list.item_is_below_viewport(row) == Some(false)
+            && top_clear;
+        if visible && !always_center {
+            self.search_focus = self.files.get(found.file).map(|file| SearchFocus {
+                path: file.path().clone(),
+                top: Some(self.list.logical_scroll_top()),
+            });
+            return;
+        }
+        self.search_focus = self.files.get(found.file).map(|file| SearchFocus {
+            path: file.path().clone(),
+            top: None,
+        });
+        let viewport = self.list.viewport_bounds().size.height;
+        let height = self.row_height.unwrap_or_default();
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+        self.list.scroll_by(-(viewport - height).max(px(0.)) / 2.);
     }
 
     fn project_rows(&self) -> Vec<DisplayRow> {

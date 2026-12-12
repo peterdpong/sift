@@ -460,6 +460,16 @@ impl Render for Sift {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &FindInDiff, window, cx| {
+                if this.review.is_some()
+                    && this.file.is_some()
+                    && !this.branch_popover.is_open()
+                    && !this.settings_open
+                    && !this.command_palette_open
+                {
+                    this.diff.update(cx, |diff, cx| diff.toggle_find(window, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &MarkViewed, window, cx| {
                 if !this.branch_popover.is_open() {
                     this.mark_viewed(window, cx);

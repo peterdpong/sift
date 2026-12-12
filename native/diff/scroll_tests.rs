@@ -250,3 +250,178 @@ fn the_scrollbar_stays_at_the_visible_edge_of_a_wide_patch(cx: &mut TestAppConte
         list.logical_scroll_top().item_ix
     );
 }
+
+#[gpui::test]
+fn stepping_to_a_search_match_centers_it(cx: &mut TestAppContext) {
+    let (state, cx) = long_patch(cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_search_query("new 150", cx);
+            state.select_search_match(true, cx);
+        })
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let (row, viewport, bounds) = cx.update(|_, cx| {
+        let state = state.read(cx);
+        let current = state.current_search_match().unwrap();
+        let row = state.search().matches()[current].row;
+        let list = state.list();
+        (row, list.viewport_bounds(), list.bounds_for_item(row))
+    });
+    let bounds = bounds.unwrap_or_else(|| panic!("row {row} was not rendered"));
+    let offset = (bounds.center().y - viewport.center().y).abs();
+    assert!(
+        offset <= bounds.size.height,
+        "match is {offset:?} from the center"
+    );
+}
+
+#[gpui::test]
+fn the_visible_file_follows_a_centered_match_until_the_list_scrolls(cx: &mut TestAppContext) {
+    cx.update(super::test_init);
+    let lines = |prefix: &str| {
+        (0..40)
+            .map(|ix| format!("{prefix} {ix}\n"))
+            .collect::<String>()
+    };
+    let files = [
+        fixture::modified("first.txt", &lines("old"), &lines("new")),
+        fixture::modified("second.txt", "old\n", "found\n"),
+    ];
+    let state = cx.new(|cx| DiffState::new(files, cx));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_search_query("found", cx);
+            state.select_search_match(true, cx);
+        })
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let (top_file, visible) = cx.update(|_, cx| {
+        let state = state.read(cx);
+        let top = state.list().logical_scroll_top().item_ix;
+        let top_file = state.rows()[top].file();
+        (top_file, state.visible_file().cloned())
+    });
+    assert_eq!(
+        top_file, 0,
+        "the match is centered below the end of first.txt"
+    );
+    assert_eq!(visible, Some("second.txt".into()));
+
+    cx.update(|_, cx| state.read(cx).list().scroll_by(px(-1.)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("first.txt".into())
+    );
+
+    // Clearing the query releases the search focus even without scrolling.
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_search_query("", cx);
+            state.set_search_query("found", cx);
+            state.select_search_match(true, cx);
+        })
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("second.txt".into())
+    );
+    cx.update(|_, cx| state.update(cx, |state, cx| state.set_search_query("", cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("first.txt".into())
+    );
+
+    // Jumping explicitly to first.txt clears search focus even if top does not change.
+    cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_file("first.txt", cx)));
+    draw(cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_search_query("found", cx);
+            state.select_search_match(true, cx);
+        })
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("second.txt".into())
+    );
+    cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_file("first.txt", cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("first.txt".into())
+    );
+}
+
+#[gpui::test]
+fn initial_match_under_sticky_header_scrolls_clear(cx: &mut TestAppContext) {
+    cx.update(super::test_init);
+    let original = (0..LINES)
+        .map(|ix| format!("old {ix}\n"))
+        .collect::<String>();
+    let modified = (0..LINES)
+        .map(|ix| format!("new {ix}\n"))
+        .collect::<String>();
+    let state =
+        cx.new(|cx| DiffState::new([fixture::modified("long.txt", &original, &modified)], cx));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| StickyHost { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let target_row = cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.set_search_query("new 60", cx);
+            let row = state.search().matches()[0].row;
+            state.set_search_query("", cx);
+            row
+        })
+    });
+    cx.update(|_, cx| {
+        state.read(cx).list().scroll_to(ListOffset {
+            item_ix: target_row,
+            offset_in_item: px(0.),
+        });
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let sticky = cx
+        .debug_bounds("sticky-file-header")
+        .expect("sticky header is active");
+    cx.update(|_, cx| state.update(cx, |state, cx| state.set_search_query("new 60", cx)));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let bounds = cx.update(|_, cx| {
+        let state = state.read(cx);
+        state.list().bounds_for_item(target_row).unwrap()
+    });
+    assert!(
+        bounds.top() >= sticky.bottom(),
+        "match at {:?} should be below sticky header bottom {:?}",
+        bounds.top(),
+        sticky.bottom()
+    );
+}
