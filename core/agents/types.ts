@@ -1,4 +1,4 @@
-export type Provider = 'codex' | 'claude';
+export type Provider = 'codex' | 'claude' | 'antigravity';
 
 export type AgentMode = 'ask' | 'apply';
 
