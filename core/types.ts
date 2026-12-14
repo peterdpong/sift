@@ -13,3 +13,10 @@ export type {
   OutsideIntentItem,
   ReviewIntent,
 } from './intent';
+export type {
+  ArchitectureChangeKind,
+  ArchitectureDiagram,
+  ArchitectureEdge,
+  ArchitectureLayer,
+  ArchitectureNode,
+} from './architecture';

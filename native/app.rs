@@ -15,6 +15,7 @@ use std::{
     path::PathBuf,
 };
 
+mod architecture_view;
 mod branch_comparison;
 mod command_palette;
 mod commits;
@@ -55,6 +56,7 @@ gpui_kit::actions!(
         ToggleWrap,
         ToggleSingleFile,
         ToggleIntentView,
+        ToggleArchitectureView,
         DepthOverview,
         DepthIntent,
         DepthExpanded,
@@ -86,6 +88,7 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("cmd-shift-v", MarkViewed, Some("Sift")),
         KeyBinding::new("cmd-k", ToggleCommandPalette, Some("Sift")),
         KeyBinding::new("cmd-shift-i", ToggleIntentView, Some("Sift")),
+        KeyBinding::new("cmd-shift-a", ToggleArchitectureView, Some("Sift")),
         KeyBinding::new("cmd-1", DepthOverview, Some("Sift")),
         KeyBinding::new("cmd-2", DepthIntent, Some("Sift")),
         KeyBinding::new("cmd-3", DepthExpanded, Some("Sift")),
@@ -106,6 +109,7 @@ pub(super) enum ReviewViewMode {
     #[default]
     FullDiff,
     Intent,
+    Architecture,
 }
 
 pub struct Sift {
@@ -130,6 +134,8 @@ pub struct Sift {
     review_depth: ReviewDepth,
     intent_state: intent_view::IntentViewState,
     intent_epoch: u64,
+    architecture_state: architecture_view::ArchitectureViewState,
+    architecture_epoch: u64,
     providers: Vec<ProviderInfo>,
     providers_loaded: bool,
     providers_loading: bool,
@@ -218,6 +224,8 @@ impl Sift {
             review_depth: ReviewDepth::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
+            architecture_state: Default::default(),
+            architecture_epoch: 0,
             providers: Vec::new(),
             providers_loaded: false,
             providers_loading: false,
@@ -381,6 +389,8 @@ impl Sift {
         self.file_epoch += 1;
         self.intent_epoch += 1;
         self.intent_state.reset();
+        self.architecture_epoch += 1;
+        self.architecture_state.reset();
         self.patch_loading = false;
         let epoch = self.review_epoch;
 
@@ -451,6 +461,8 @@ impl Sift {
                 this.load_patches(window, cx);
                 if this.view_mode == ReviewViewMode::Intent {
                     this.ensure_intent_cache_and_providers(window, cx);
+                } else if this.view_mode == ReviewViewMode::Architecture {
+                    this.load_review_architecture("cache", false, window, cx);
                 }
                 if fetch_pull_request {
                     this.load_pull_request(window, cx);
