@@ -331,6 +331,11 @@ impl Render for Sift {
             path: self.file.clone(), loading: self.loading || self.patch_loading, files,
         }, cx));
 
+        let main_pane: AnyElement = match self.view_mode {
+            ReviewViewMode::FullDiff => self.diff.clone().into_any_element(),
+            ReviewViewMode::Intent => self.intent_view(cx),
+        };
+
         let content =
             if self.review.is_some() {
                 column()
@@ -345,7 +350,7 @@ impl Render for Sift {
                             .flex_1()
                             .min_h_0()
                             .child(self.file_list.clone())
-                            .child(self.diff.clone()),
+                            .child(main_pane),
                     )
                     .into_any_element()
             } else {
@@ -425,6 +430,9 @@ impl Render for Sift {
             .on_action(cx.listener(|this, _: &ToggleSingleFile, _, cx| {
                 this.diff.update(cx, |diff, cx| diff.toggle_single_file(cx));
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleIntentView, window, cx| {
+                this.toggle_intent_view(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Fetch, window, cx| this.fetch(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseCommits, window, cx| {
@@ -587,6 +595,9 @@ mod tests {
             patches: Default::default(),
             diff,
             file_list,
+            view_mode: super::ReviewViewMode::FullDiff,
+            intent_state: Default::default(),
+            intent_epoch: 0,
             commit_picker: Default::default(),
             pull_requests: Default::default(),
             without_pull_request: Default::default(),
@@ -1580,5 +1591,123 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
         assert!(cx.debug_bounds("pr-merge-squash").is_some());
+    }
+
+    #[gpui::test]
+    fn intent_view_toggles_renders_chapters_and_jumps_to_full_diff(cx: &mut TestAppContext) {
+        use crate::model::{
+            IntentChapter, IntentCoverage, IntentDiffLine, IntentMechanicalFile, IntentSlice,
+            OutsideIntentItem, ReviewIntent,
+        };
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            crate::app::bind_shortcuts(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.intent_state.intent = Some(ReviewIntent {
+                version: 1,
+                digest: "digest-1".into(),
+                generated_at: "2026-12-13T00:00:00Z".into(),
+                source: "agent".into(),
+                provider: Some("codex".into()),
+                provider_label: Some("Codex".into()),
+                note: None,
+                summary: "Enforces checkout boundary checks.".into(),
+                outside_intent: vec![OutsideIntentItem {
+                    id: "outside-1".into(),
+                    title: "Lockfile edited".into(),
+                    reason: "Unexpected lockfile churn".into(),
+                    risk: "low".into(),
+                    path: "file00001.rs".into(),
+                    start_line: Some(1),
+                    end_line: Some(1),
+                }],
+                chapters: vec![IntentChapter {
+                    id: "chapter-1".into(),
+                    title: "Harden write boundary".into(),
+                    summary: "Blocks writes outside the checkout.".into(),
+                    slices: vec![IntentSlice {
+                        id: "slice-1".into(),
+                        path: "file00000.rs".into(),
+                        tier: "core".into(),
+                        rationale: "Checks .git containment before writing.".into(),
+                        start_line: 10,
+                        end_line: 12,
+                        added: 2,
+                        removed: 1,
+                        lines: vec![
+                            IntentDiffLine {
+                                kind: "hunk".into(),
+                                old_line: None,
+                                new_line: None,
+                                text: "@@ -10,2 +10,3 @@".into(),
+                            },
+                            IntentDiffLine {
+                                kind: "add".into(),
+                                old_line: None,
+                                new_line: Some(10),
+                                text: "if path.contains(\".git\") { return false; }".into(),
+                            },
+                        ],
+                    }],
+                }],
+                mechanical: vec![IntentMechanicalFile {
+                    path: "file00002.rs".into(),
+                    reason: "Lockfile update".into(),
+                    added: 12,
+                    removed: 4,
+                }],
+                coverage: IntentCoverage {
+                    shown_lines: 3,
+                    total_lines: 19,
+                    shown_files: 2,
+                    total_files: 3,
+                    mechanical_lines: 16,
+                    mechanical_files: 1,
+                },
+            });
+            app
+        });
+
+        draw(cx);
+        assert!(cx.debug_bounds("intent-view").is_none());
+
+        let toggle = cx
+            .debug_bounds("intent-view-toggle")
+            .expect("intent toggle button");
+        cx.simulate_click(toggle.center(), Default::default());
+        draw(cx);
+
+        assert!(cx.debug_bounds("intent-view").is_some());
+        assert!(cx.debug_bounds("intent-summary-card").is_some());
+        assert!(cx.debug_bounds("intent-outside-card").is_some());
+        assert!(cx.debug_bounds("intent-chapter-chapter-1").is_some());
+        assert!(cx.debug_bounds("intent-slice-slice-1").is_some());
+        assert!(cx.debug_bounds("intent-mechanical-card").is_some());
+
+        // Clicking mechanical toggle expands the folded list.
+        let mech = cx
+            .debug_bounds("intent-mechanical-toggle")
+            .expect("mechanical toggle");
+        cx.simulate_click(mech.center(), Default::default());
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).intent_state.mechanical_expanded));
+
+        // Jumping to a file from intent returns to Full Diff on that file.
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.open_file_in_full_diff("file00000.rs".into(), window, cx);
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("intent-view").is_none());
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).file.clone()),
+            Some("file00000.rs".into())
+        );
     }
 }

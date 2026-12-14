@@ -254,6 +254,121 @@ pub struct WorkingReview {
     pub patch: FilePatch,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentDiffLine {
+    pub kind: String,
+    #[serde(default)]
+    pub old_line: Option<usize>,
+    #[serde(default)]
+    pub new_line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentSlice {
+    pub id: String,
+    pub path: String,
+    pub tier: String,
+    pub rationale: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub added: usize,
+    pub removed: usize,
+    #[serde(default)]
+    pub lines: Vec<IntentDiffLine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentChapter {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub slices: Vec<IntentSlice>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutsideIntentItem {
+    pub id: String,
+    pub title: String,
+    pub reason: String,
+    pub risk: String,
+    pub path: String,
+    #[serde(default)]
+    pub start_line: Option<usize>,
+    #[serde(default)]
+    pub end_line: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentMechanicalFile {
+    pub path: String,
+    pub reason: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentCoverage {
+    pub shown_lines: usize,
+    pub total_lines: usize,
+    pub shown_files: usize,
+    pub total_files: usize,
+    pub mechanical_lines: usize,
+    pub mechanical_files: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewIntent {
+    pub version: u32,
+    pub digest: String,
+    pub generated_at: String,
+    pub source: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub provider_label: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub summary: String,
+    #[serde(default)]
+    pub outside_intent: Vec<OutsideIntentItem>,
+    #[serde(default)]
+    pub chapters: Vec<IntentChapter>,
+    #[serde(default)]
+    pub mechanical: Vec<IntentMechanicalFile>,
+    #[serde(default)]
+    pub coverage: IntentCoverage,
+}
+
+impl ReviewIntent {
+    pub fn source_badge(&self) -> String {
+        if self.source == "agent" {
+            match self.provider_label.as_deref() {
+                Some(label) if !label.is_empty() => format!("AI · {label}"),
+                _ => "AI".into(),
+            }
+        } else {
+            "Structural".into()
+        }
+    }
+
+    pub fn coverage_ratio(&self) -> f32 {
+        if self.coverage.total_lines == 0 {
+            1.0
+        } else {
+            (self.coverage.shown_lines as f32 / self.coverage.total_lines as f32).clamp(0.0, 1.0)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

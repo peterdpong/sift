@@ -25,6 +25,7 @@ mod diff_view;
 mod file_list;
 mod file_tree;
 mod header;
+mod intent_view;
 mod popover;
 mod pr_actions;
 mod settings_modal;
@@ -51,6 +52,7 @@ gpui_kit::actions!(
         ToggleDiffMode,
         ToggleWrap,
         ToggleSingleFile,
+        ToggleIntentView,
         Fetch,
         ChooseCommits,
         OpenPullRequest,
@@ -75,6 +77,7 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("alt-up", PreviousFile, Some("Sift")),
         KeyBinding::new("cmd-shift-v", MarkViewed, Some("Sift")),
         KeyBinding::new("cmd-k", ToggleCommandPalette, Some("Sift")),
+        KeyBinding::new("cmd-shift-i", ToggleIntentView, Some("Sift")),
         KeyBinding::new("cmd-,", OpenSettings, Some("Sift")),
         KeyBinding::new("escape", ClosePopover, Some("SiftPopover")),
         KeyBinding::new("cmd-enter", Submit, Some("SiftPopover")),
@@ -82,6 +85,13 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("cmd-enter", Submit, Some("SiftPopover > Input")),
         KeyBinding::new("escape", ClosePopover, Some("SiftPopover > Input")),
     ]);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ReviewViewMode {
+    #[default]
+    FullDiff,
+    Intent,
 }
 
 pub struct Sift {
@@ -102,6 +112,9 @@ pub struct Sift {
     patches: HashMap<String, FilePatch>,
     diff: Entity<DiffView>,
     file_list: Entity<FileList>,
+    view_mode: ReviewViewMode,
+    intent_state: intent_view::IntentViewState,
+    intent_epoch: u64,
     commit_picker: CommitPicker,
     /// Pull request details by review key, which stays the same across commit selections.
     pull_requests: HashMap<String, PullRequest>,
@@ -183,6 +196,9 @@ impl Sift {
             patches: HashMap::new(),
             diff,
             file_list,
+            view_mode: ReviewViewMode::FullDiff,
+            intent_state: Default::default(),
+            intent_epoch: 0,
             commit_picker: CommitPicker::default(),
             pull_requests: HashMap::new(),
             without_pull_request: Default::default(),
@@ -246,7 +262,11 @@ impl Sift {
             cx.subscribe_in(file_list, window, |this, _, event, window, cx| {
                 let FileListEvent::Selected(path) = event;
                 if !this.loading {
-                    this.load_file(path.clone(), window, cx);
+                    if this.view_mode != ReviewViewMode::FullDiff {
+                        this.open_file_in_full_diff(path.clone(), window, cx);
+                    } else {
+                        this.load_file(path.clone(), window, cx);
+                    }
                 }
             }),
             cx.subscribe_in(diff, window, |this, _, event, window, cx| {
@@ -337,6 +357,8 @@ impl Sift {
         // any pending patch, so its loading flag must clear here.
         self.review_epoch += 1;
         self.file_epoch += 1;
+        self.intent_epoch += 1;
+        self.intent_state.reset();
         self.patch_loading = false;
         let epoch = self.review_epoch;
 
@@ -405,6 +427,9 @@ impl Sift {
                 this.diff.update(cx, |diff, cx| diff.set_files([], cx));
 
                 this.load_patches(window, cx);
+                if this.view_mode == ReviewViewMode::Intent {
+                    this.load_review_intent(false, window, cx);
+                }
                 if fetch_pull_request {
                     this.load_pull_request(window, cx);
                 }

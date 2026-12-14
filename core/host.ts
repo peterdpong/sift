@@ -17,12 +17,17 @@ import {
 import { readReviewState, updateReviewState } from './review-state';
 import { ReviewCache } from './review-cache';
 import { workingTrees, type WorkingTreeState } from './git/worktree';
+import { providers as listProviders } from './agents';
+import { generateReviewIntent } from './intent';
 import type {
   Checkout,
   CommitPage,
   FilePatch,
+  Provider,
+  ProviderInfo,
   PullRequest,
   Review,
+  ReviewIntent,
   ReviewPatch,
   ReviewRequest,
   ReviewState,
@@ -56,6 +61,12 @@ type HostParams = {
   pr: { repo: string; value: string; base?: string };
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
+  providers: void;
+  reviewIntent: {
+    review: ReviewRequest;
+    refresh?: boolean;
+    provider?: Provider;
+  };
 };
 
 type HostResults = {
@@ -85,13 +96,16 @@ type HostResults = {
   pr: ReviewRequest;
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
+  providers: ProviderInfo[];
+  reviewIntent: ReviewIntent;
 };
 
 type HostMethod = keyof HostParams;
 
 type HostCall =
   | { [M in HostMethod]: [method: M, params: HostParams[M]] }[HostMethod]
-  | [method: 'init'];
+  | [method: 'init']
+  | [method: 'providers'];
 
 const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'review',
@@ -106,6 +120,7 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'pr',
   'mergeMethods',
   'pullRequestAction',
+  'reviewIntent',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -123,6 +138,7 @@ export class HostService {
   private reviewCache = new ReviewCache();
   constructor(readonly initial?: ReviewRequest) {}
   call(method: 'init'): Promise<HostResults['init']>;
+  call(method: 'providers'): Promise<HostResults['providers']>;
   call<M extends HostMethod>(
     method: M,
     params: HostParams[M],
@@ -270,6 +286,18 @@ export class HostService {
       case 'pullRequestAction':
         result = await runPullRequestAction(p.repo, p.url, p.action);
         break;
+      case 'providers':
+        result = await listProviders();
+        break;
+      case 'reviewIntent': {
+        const review = await inspect(p.review);
+        const patches = await reviewPatches(review);
+        result = await generateReviewIntent(review, patches, {
+          refresh: p.refresh,
+          provider: p.provider,
+        });
+        break;
+      }
       default:
         throw new Error('Unknown action.');
     }
