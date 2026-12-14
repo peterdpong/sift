@@ -219,9 +219,18 @@ test('generateReviewIntent caches by digest, refreshes on demand, and falls back
     };
   };
 
+  // Cache-only mode returns null without running any agent prompt.
+  const emptyCache = await generateReviewIntent(review, patches, {
+    mode: 'cache',
+    runPrompt: fakeRunner,
+  });
+  assert.equal(emptyCache, null);
+  assert.equal(calls, 0);
+
   const first = await generateReviewIntent(review, patches, {
     runPrompt: fakeRunner,
   });
+  assert.ok(first);
   assert.equal(calls, 1);
   assert.equal(first.summary, 'Run #1');
 
@@ -229,6 +238,7 @@ test('generateReviewIntent caches by digest, refreshes on demand, and falls back
   const cached = await generateReviewIntent(review, patches, {
     runPrompt: fakeRunner,
   });
+  assert.ok(cached);
   assert.equal(calls, 1);
   assert.equal(cached.summary, 'Run #1');
 
@@ -237,8 +247,20 @@ test('generateReviewIntent caches by digest, refreshes on demand, and falls back
     refresh: true,
     runPrompt: fakeRunner,
   });
+  assert.ok(refreshed);
   assert.equal(calls, 2);
   assert.equal(refreshed.summary, 'Run #2');
+
+  // Heuristic mode runs without calling an agent.
+  const structural = await generateReviewIntent(review, patches, {
+    mode: 'heuristic',
+    refresh: true,
+    useCache: false,
+    runPrompt: fakeRunner,
+  });
+  assert.ok(structural);
+  assert.equal(calls, 2);
+  assert.equal(structural.source, 'heuristic');
 
   // Failing agent falls back to heuristic structural grouping.
   const fallback = await generateReviewIntent(review, patches, {
@@ -248,6 +270,7 @@ test('generateReviewIntent caches by digest, refreshes on demand, and falls back
       throw new Error('Codex CLI not found');
     },
   });
+  assert.ok(fallback);
   assert.equal(fallback.source, 'heuristic');
   assert.match(fallback.note ?? '', /Codex CLI not found/);
   assert.ok(fallback.chapters.length >= 1);
@@ -255,15 +278,17 @@ test('generateReviewIntent caches by digest, refreshes on demand, and falls back
     fallback.mechanical.some((item) => item.path === 'package-lock.json'),
   );
 
-  // HostService exposes reviewIntent and providers cleanly.
+  // HostService exposes reviewIntent (including cache-only checks) and providers cleanly.
   const service = new HostService();
   t.after(() => service.close());
   const list = await service.call('providers');
   assert.ok(Array.isArray(list));
   const fromHost = await service.call('reviewIntent', {
     review: { repo, base: 'main', head: 'feature' },
+    mode: 'cache',
   });
   // Uses the cached agent result from `refreshed` above.
+  assert.ok(fromHost);
   assert.equal(fromHost.digest, refreshed.digest);
   assert.equal(fromHost.summary, 'Run #2');
 });

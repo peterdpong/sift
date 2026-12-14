@@ -256,6 +256,16 @@ pub struct WorkingReview {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderInfo {
+    pub id: String,
+    pub label: String,
+    pub transport: String,
+    pub install_hint: String,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IntentDiffLine {
     pub kind: String,
     #[serde(default)]

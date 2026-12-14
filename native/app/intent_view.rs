@@ -2,7 +2,7 @@ use super::controls::*;
 use super::*;
 use crate::model::{
     IntentChapter, IntentDiffLine, IntentMechanicalFile, IntentSlice, OutsideIntentItem,
-    ReviewIntent,
+    ProviderInfo, ReviewIntent,
 };
 use crate::theme::*;
 use gpui_kit::{assets::IconName, component::Icon};
@@ -11,6 +11,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct IntentViewState {
     pub(super) intent: Option<ReviewIntent>,
+    pub(super) cache_checked: bool,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) collapsed_chapters: HashSet<String>,
@@ -20,11 +21,16 @@ pub(super) struct IntentViewState {
 impl IntentViewState {
     pub(super) fn reset(&mut self) {
         self.intent = None;
+        self.cache_checked = false;
         self.loading = false;
         self.error = None;
         self.collapsed_chapters.clear();
         self.mechanical_expanded = false;
     }
+}
+
+pub(super) fn attached_provider(providers: &[ProviderInfo]) -> Option<&ProviderInfo> {
+    providers.iter().find(|provider| provider.available)
 }
 
 fn tier_badge(tier: &str) -> (&'static str, u32) {
@@ -139,6 +145,38 @@ fn render_diff_line(line: &IntentDiffLine) -> Div {
 }
 
 impl Sift {
+    pub(super) fn load_providers(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.providers_loading {
+            return;
+        }
+        self.providers_loading = true;
+        self.rpc_quiet("providers", json!({}), window, cx, |this, result, _, cx| {
+            this.providers_loading = false;
+            this.providers_loaded = true;
+            if let Ok(list) = result.and_then(decode::<Vec<ProviderInfo>>) {
+                this.providers = list;
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn ensure_intent_cache_and_providers(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.providers_loaded && !self.providers_loading {
+            self.load_providers(window, cx);
+        }
+        // Only check disk cache automatically; never run an AI agent prompt without confirmation.
+        if self.intent_state.intent.is_none()
+            && !self.intent_state.cache_checked
+            && !self.intent_state.loading
+        {
+            self.load_review_intent("cache", false, window, cx);
+        }
+    }
+
     pub(super) fn toggle_intent_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.review.is_none() {
             return;
@@ -147,17 +185,15 @@ impl Sift {
             ReviewViewMode::FullDiff => ReviewViewMode::Intent,
             ReviewViewMode::Intent => ReviewViewMode::FullDiff,
         };
-        if self.view_mode == ReviewViewMode::Intent
-            && self.intent_state.intent.is_none()
-            && !self.intent_state.loading
-        {
-            self.load_review_intent(false, window, cx);
+        if self.view_mode == ReviewViewMode::Intent {
+            self.ensure_intent_cache_and_providers(window, cx);
         }
         cx.notify();
     }
 
     pub(super) fn load_review_intent(
         &mut self,
+        mode: &'static str,
         refresh: bool,
         window: &Window,
         cx: &mut Context<Self>,
@@ -171,6 +207,7 @@ impl Sift {
         self.intent_state.error = None;
         let params = json!({
             "review": review.request,
+            "mode": mode,
             "refresh": refresh,
         });
         self.rpc(
@@ -183,9 +220,10 @@ impl Sift {
                     return;
                 }
                 this.intent_state.loading = false;
-                match result.and_then(decode::<ReviewIntent>) {
+                this.intent_state.cache_checked = true;
+                match result.and_then(decode::<Option<ReviewIntent>>) {
                     Ok(intent) => {
-                        this.intent_state.intent = Some(intent);
+                        this.intent_state.intent = intent;
                         this.intent_state.error = None;
                     }
                     Err(error) => {
@@ -653,6 +691,169 @@ impl Sift {
             .into_any_element()
     }
 
+    fn render_intent_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette();
+        let file_count = self.review.as_ref().map_or(0, |r| r.files.len());
+        let (added, removed) = self.file_list.read(cx).counts();
+        let attached = attached_provider(&self.providers);
+        let provider_status = if self.providers_loading && !self.providers_loaded {
+            ("Checking local coding agents…".to_owned(), p.muted, None)
+        } else if let Some(provider) = attached {
+            (
+                format!("{} attached and ready", provider.label),
+                p.success,
+                None,
+            )
+        } else {
+            let hint = self
+                .providers
+                .first()
+                .map(|item| item.install_hint.clone())
+                .unwrap_or_else(|| "Install a local coding agent CLI on PATH.".into());
+            (
+                "No local coding agent attached".to_owned(),
+                p.warning,
+                Some(hint),
+            )
+        };
+
+        div()
+            .id("intent-prompt")
+            .debug_selector(|| "intent-prompt".into())
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .bg(rgb(p.bg))
+            .child(
+                column()
+                    .w_full()
+                    .max_w(px(480.))
+                    .p(px(18.))
+                    .gap(px(12.))
+                    .rounded(px(CONTROL_RADIUS + 2.))
+                    .bg(rgb(p.panel))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .child(
+                                Icon::new(IconName::Sparkles)
+                                    .size(px(16.))
+                                    .text_color(rgb(p.purple)),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(14.))
+                                    .text_color(rgb(p.text))
+                                    .child("Run Intent View analysis?"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(rgb(p.muted))
+                            .child(format!(
+                                "Sift will send a read-only prompt covering {} files (+{added} / −{removed}) to your attached local coding agent to extract the core behavioral hunks, flag out-of-scope edits, and fold mechanical noise. Results are cached for this diff.",
+                                file_count
+                            )),
+                    )
+                    .child(
+                        column()
+                            .p(px(10.))
+                            .gap(px(4.))
+                            .rounded(px(CONTROL_RADIUS))
+                            .bg(rgb(p.subpanel))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .child(
+                                row()
+                                    .justify_between()
+                                    .child(
+                                        row()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .size(px(7.))
+                                                    .rounded_full()
+                                                    .bg(rgb(provider_status.1)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(p.text))
+                                                    .child(provider_status.0),
+                                            ),
+                                    )
+                                    .child(
+                                        pill_button(
+                                            "intent-recheck-providers",
+                                            "Recheck",
+                                            Some(IconName::RefreshCw),
+                                        )
+                                        .h(px(22.))
+                                        .px(px(8.))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.load_providers(window, cx);
+                                        })),
+                                    ),
+                            )
+                            .when_some(provider_status.2, |d, hint| {
+                                d.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(rgb(p.muted))
+                                        .child(hint),
+                                )
+                            }),
+                    )
+                    .when_some(self.intent_state.error.clone(), |d, err| {
+                        d.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(p.danger))
+                                .child(err),
+                        )
+                    })
+                    .child(
+                        row()
+                            .pt(px(2.))
+                            .gap(px(8.))
+                            .child(
+                                pill_button(
+                                    "intent-run-agent",
+                                    "Run AI intent analysis",
+                                    Some(IconName::Sparkles),
+                                )
+                                .debug_selector(|| "intent-run-agent".into())
+                                .disabled(attached.is_none() || self.intent_state.loading)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.load_review_intent("agent", true, window, cx);
+                                })),
+                            )
+                            .child(
+                                pill_button(
+                                    "intent-run-heuristic",
+                                    "Preview structural grouping",
+                                    Some(IconName::Files),
+                                )
+                                .debug_selector(|| "intent-run-heuristic".into())
+                                .disabled(self.intent_state.loading)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.load_review_intent("heuristic", false, window, cx);
+                                })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn intent_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette();
         if self.intent_state.loading && self.intent_state.intent.is_none() {
@@ -668,42 +869,11 @@ impl Sift {
                 .into_any_element();
         }
 
-        if let Some(error) = &self.intent_state.error
-            && self.intent_state.intent.is_none()
-        {
-            return div()
-                .flex_1()
-                .h_full()
-                .child(empty_state_action(
-                    div()
-                        .max_w(px(460.))
-                        .text_center()
-                        .child(error.clone()),
-                    pill_button("intent-retry", "Retry analysis", Some(IconName::RefreshCw))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.load_review_intent(true, window, cx);
-                        })),
-                ))
-                .into_any_element();
-        }
-
         let Some(intent) = &self.intent_state.intent else {
-            return div()
-                .flex_1()
-                .h_full()
-                .child(empty_state_action(
-                    "Extract the core behavioral changes and fold mechanical noise.",
-                    pill_button(
-                        "intent-generate",
-                        "Analyze intent",
-                        Some(IconName::Sparkles),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.load_review_intent(false, window, cx);
-                    })),
-                ))
-                .into_any_element();
+            return self.render_intent_prompt(cx);
         };
+
+        let attached = attached_provider(&self.providers).is_some();
 
         let coverage = &intent.coverage;
         let ratio = intent.coverage_ratio();
@@ -758,12 +928,12 @@ impl Sift {
                                     .child(
                                         pill_button(
                                             "intent-refresh",
-                                            "Re-analyze",
+                                            "Re-run AI",
                                             Some(IconName::RefreshCw),
                                         )
-                                        .disabled(self.intent_state.loading)
+                                        .disabled(!attached || self.intent_state.loading)
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.load_review_intent(true, window, cx);
+                                            this.load_review_intent("agent", true, window, cx);
                                         })),
                                     ),
                             ),

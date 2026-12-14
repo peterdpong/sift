@@ -115,6 +115,9 @@ pub struct Sift {
     view_mode: ReviewViewMode,
     intent_state: intent_view::IntentViewState,
     intent_epoch: u64,
+    providers: Vec<ProviderInfo>,
+    providers_loaded: bool,
+    providers_loading: bool,
     commit_picker: CommitPicker,
     /// Pull request details by review key, which stays the same across commit selections.
     pull_requests: HashMap<String, PullRequest>,
@@ -199,6 +202,9 @@ impl Sift {
             view_mode: ReviewViewMode::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
+            providers: Vec::new(),
+            providers_loaded: false,
+            providers_loading: false,
             commit_picker: CommitPicker::default(),
             pull_requests: HashMap::new(),
             without_pull_request: Default::default(),
@@ -428,7 +434,7 @@ impl Sift {
 
                 this.load_patches(window, cx);
                 if this.view_mode == ReviewViewMode::Intent {
-                    this.load_review_intent(false, window, cx);
+                    this.ensure_intent_cache_and_providers(window, cx);
                 }
                 if fetch_pull_request {
                     this.load_pull_request(window, cx);

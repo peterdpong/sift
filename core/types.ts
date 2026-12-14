@@ -1,6 +1,7 @@
 export type * from './git/types';
 export type * from './agents/types';
 export type { ReviewState } from './review-state';
+export type { AnalysisMode } from './review-analysis';
 export type {
   IntentChapter,
   IntentCoverage,

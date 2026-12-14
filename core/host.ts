@@ -19,6 +19,7 @@ import { ReviewCache } from './review-cache';
 import { workingTrees, type WorkingTreeState } from './git/worktree';
 import { providers as listProviders } from './agents';
 import { generateReviewIntent } from './intent';
+import type { AnalysisMode } from './review-analysis';
 import type {
   Checkout,
   CommitPage,
@@ -64,6 +65,7 @@ type HostParams = {
   providers: void;
   reviewIntent: {
     review: ReviewRequest;
+    mode?: AnalysisMode;
     refresh?: boolean;
     provider?: Provider;
   };
@@ -97,7 +99,7 @@ type HostResults = {
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
   providers: ProviderInfo[];
-  reviewIntent: ReviewIntent;
+  reviewIntent: ReviewIntent | null;
 };
 
 type HostMethod = keyof HostParams;
@@ -293,6 +295,7 @@ export class HostService {
         const review = await inspect(p.review);
         const patches = await reviewPatches(review);
         result = await generateReviewIntent(review, patches, {
+          mode: p.mode,
           refresh: p.refresh,
           provider: p.provider,
         });

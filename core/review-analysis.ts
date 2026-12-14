@@ -7,6 +7,8 @@ import { reviewStateDir } from './review-state';
 
 const DEFAULT_ANALYSIS_TIMEOUT_MS = 90_000;
 
+export type AnalysisMode = 'cache' | 'agent' | 'heuristic';
+
 export type AgentPromptRunner = (input: {
   repo: string;
   prompt: string;

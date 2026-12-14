@@ -6,6 +6,7 @@ import {
   runReadOnlyAgentPrompt,
   writeAnalysisCache,
   type AgentPromptRunner,
+  type AnalysisMode,
 } from './review-analysis';
 
 export type IntentSliceTier = 'core' | 'supporting' | 'risk' | 'test';
@@ -756,15 +757,17 @@ export async function generateReviewIntent(
   review: Review,
   patches: readonly ReviewPatch[],
   options: {
+    mode?: AnalysisMode;
     refresh?: boolean;
     provider?: Provider;
     runPrompt?: AgentPromptRunner;
     useCache?: boolean;
   } = {},
-): Promise<ReviewIntent> {
+): Promise<ReviewIntent | null> {
   const digest = reviewDigest(review, patches);
   const cacheFile = `intent-${review.scopeKey}.json`;
   const useCache = options.useCache !== false;
+  const mode = options.mode ?? 'agent';
 
   if (useCache && !options.refresh) {
     const cached = await readAnalysisCache<ReviewIntent>(
@@ -775,6 +778,10 @@ export async function generateReviewIntent(
     if (cached) {
       return cached;
     }
+  }
+
+  if (mode === 'cache') {
+    return null;
   }
 
   if (review.files.length === 0) {
@@ -796,6 +803,14 @@ export async function generateReviewIntent(
         mechanicalFiles: 0,
       },
     };
+  }
+
+  if (mode === 'heuristic') {
+    const heuristic = buildHeuristicIntent(review, patches, digest);
+    if (useCache) {
+      await writeAnalysisCache(review.repo, cacheFile, heuristic);
+    }
+    return heuristic;
   }
 
   const runPrompt = options.runPrompt ?? runReadOnlyAgentPrompt;

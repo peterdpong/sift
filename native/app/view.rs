@@ -598,6 +598,9 @@ mod tests {
             view_mode: super::ReviewViewMode::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
+            providers: Vec::new(),
+            providers_loaded: false,
+            providers_loading: false,
             commit_picker: Default::default(),
             pull_requests: Default::default(),
             without_pull_request: Default::default(),
@@ -1597,7 +1600,7 @@ mod tests {
     fn intent_view_toggles_renders_chapters_and_jumps_to_full_diff(cx: &mut TestAppContext) {
         use crate::model::{
             IntentChapter, IntentCoverage, IntentDiffLine, IntentMechanicalFile, IntentSlice,
-            OutsideIntentItem, ReviewIntent,
+            OutsideIntentItem, ProviderInfo, ReviewIntent,
         };
 
         cx.update(|cx| {
@@ -1608,78 +1611,99 @@ mod tests {
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut app = fixture(window, cx);
-            app.intent_state.intent = Some(ReviewIntent {
-                version: 1,
-                digest: "digest-1".into(),
-                generated_at: "2026-12-13T00:00:00Z".into(),
-                source: "agent".into(),
-                provider: Some("codex".into()),
-                provider_label: Some("Codex".into()),
-                note: None,
-                summary: "Enforces checkout boundary checks.".into(),
-                outside_intent: vec![OutsideIntentItem {
-                    id: "outside-1".into(),
-                    title: "Lockfile edited".into(),
-                    reason: "Unexpected lockfile churn".into(),
-                    risk: "low".into(),
-                    path: "file00001.rs".into(),
-                    start_line: Some(1),
-                    end_line: Some(1),
-                }],
-                chapters: vec![IntentChapter {
-                    id: "chapter-1".into(),
-                    title: "Harden write boundary".into(),
-                    summary: "Blocks writes outside the checkout.".into(),
-                    slices: vec![IntentSlice {
-                        id: "slice-1".into(),
-                        path: "file00000.rs".into(),
-                        tier: "core".into(),
-                        rationale: "Checks .git containment before writing.".into(),
-                        start_line: 10,
-                        end_line: 12,
-                        added: 2,
-                        removed: 1,
-                        lines: vec![
-                            IntentDiffLine {
-                                kind: "hunk".into(),
-                                old_line: None,
-                                new_line: None,
-                                text: "@@ -10,2 +10,3 @@".into(),
-                            },
-                            IntentDiffLine {
-                                kind: "add".into(),
-                                old_line: None,
-                                new_line: Some(10),
-                                text: "if path.contains(\".git\") { return false; }".into(),
-                            },
-                        ],
-                    }],
-                }],
-                mechanical: vec![IntentMechanicalFile {
-                    path: "file00002.rs".into(),
-                    reason: "Lockfile update".into(),
-                    added: 12,
-                    removed: 4,
-                }],
-                coverage: IntentCoverage {
-                    shown_lines: 3,
-                    total_lines: 19,
-                    shown_files: 2,
-                    total_files: 3,
-                    mechanical_lines: 16,
-                    mechanical_files: 1,
-                },
-            });
+            app.providers_loaded = true;
+            app.providers = vec![ProviderInfo {
+                id: "codex".into(),
+                label: "Codex".into(),
+                transport: "stdio".into(),
+                install_hint: "Install Codex".into(),
+                available: true,
+            }];
+            app.intent_state.cache_checked = true;
             app
         });
 
         draw(cx);
         assert!(cx.debug_bounds("intent-view").is_none());
 
+        // Toggling Intent View with no cached analysis prompts before running any agent prompt.
         let toggle = cx
             .debug_bounds("intent-view-toggle")
             .expect("intent toggle button");
         cx.simulate_click(toggle.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("intent-prompt").is_some());
+        assert!(cx.debug_bounds("intent-run-agent").is_some());
+        assert!(cx.debug_bounds("intent-run-heuristic").is_some());
+
+        // Hydrating an intent result renders summary, callout, chapters, slices, and mechanical fold.
+        cx.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                app.intent_state.intent = Some(ReviewIntent {
+                    version: 1,
+                    digest: "digest-1".into(),
+                    generated_at: "2026-12-13T00:00:00Z".into(),
+                    source: "agent".into(),
+                    provider: Some("codex".into()),
+                    provider_label: Some("Codex".into()),
+                    note: None,
+                    summary: "Enforces checkout boundary checks.".into(),
+                    outside_intent: vec![OutsideIntentItem {
+                        id: "outside-1".into(),
+                        title: "Lockfile edited".into(),
+                        reason: "Unexpected lockfile churn".into(),
+                        risk: "low".into(),
+                        path: "file00001.rs".into(),
+                        start_line: Some(1),
+                        end_line: Some(1),
+                    }],
+                    chapters: vec![IntentChapter {
+                        id: "chapter-1".into(),
+                        title: "Harden write boundary".into(),
+                        summary: "Blocks writes outside the checkout.".into(),
+                        slices: vec![IntentSlice {
+                            id: "slice-1".into(),
+                            path: "file00000.rs".into(),
+                            tier: "core".into(),
+                            rationale: "Checks .git containment before writing.".into(),
+                            start_line: 10,
+                            end_line: 12,
+                            added: 2,
+                            removed: 1,
+                            lines: vec![
+                                IntentDiffLine {
+                                    kind: "hunk".into(),
+                                    old_line: None,
+                                    new_line: None,
+                                    text: "@@ -10,2 +10,3 @@".into(),
+                                },
+                                IntentDiffLine {
+                                    kind: "add".into(),
+                                    old_line: None,
+                                    new_line: Some(10),
+                                    text: "if path.contains(\".git\") { return false; }".into(),
+                                },
+                            ],
+                        }],
+                    }],
+                    mechanical: vec![IntentMechanicalFile {
+                        path: "file00002.rs".into(),
+                        reason: "Lockfile update".into(),
+                        added: 12,
+                        removed: 4,
+                    }],
+                    coverage: IntentCoverage {
+                        shown_lines: 3,
+                        total_lines: 19,
+                        shown_files: 2,
+                        total_files: 3,
+                        mechanical_lines: 16,
+                        mechanical_files: 1,
+                    },
+                });
+                cx.notify();
+            });
+        });
         draw(cx);
 
         assert!(cx.debug_bounds("intent-view").is_some());
