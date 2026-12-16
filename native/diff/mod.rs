@@ -4,7 +4,7 @@
 #![allow(dead_code, unused_imports)]
 mod conflict;
 mod document;
-mod highlight;
+pub(crate) mod highlight;
 mod language;
 mod parser;
 #[cfg(test)]

@@ -15,7 +15,7 @@ export type ReviewState = { viewed: Record<string, string> };
 // Git directory lookups, keyed by repository root.
 const reviewStateDirs = new Map<string, Promise<string>>();
 
-function reviewStateDir(repo: string) {
+export function reviewStateDir(repo: string) {
   let dir = reviewStateDirs.get(repo);
   if (!dir) {
     dir = (async () => {

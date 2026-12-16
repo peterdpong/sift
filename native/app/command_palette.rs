@@ -287,6 +287,18 @@ impl Sift {
             )
             .item(
                 item(
+                    if self.view_mode == ReviewViewMode::Intent {
+                        "Switch to full diff"
+                    } else {
+                        "Switch to intent view"
+                    },
+                    IconName::Sparkles,
+                    Box::new(ToggleIntentView),
+                )
+                .disabled(!reviewing),
+            )
+            .item(
+                item(
                     if split {
                         "Switch to unified diff"
                     } else {
