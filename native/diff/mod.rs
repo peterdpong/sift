@@ -10,6 +10,7 @@ mod parser;
 #[cfg(test)]
 mod parser_tests;
 mod presentation;
+mod search;
 mod selection;
 mod state;
 mod sticky;
@@ -542,6 +543,8 @@ fn render_diff(
         on_line_hover: props.on_line_hover,
         selection: state.selection().clone(),
         selected: state.selected_span(),
+        search: state.search().clone(),
+        search_current: state.current_search_match(),
         drag_anchor: state.drag_anchor().cloned(),
         geometry: state.geometry().clone(),
         state: cx.entity(),
@@ -556,6 +559,10 @@ fn render_diff(
             (!flush).then(|| (file, state.header_row(file + 1)))
         });
     let sticky_code = code.clone();
+    let sticky_height = state.sticky_header_height().clone();
+    if sticky.is_none() {
+        sticky_height.set(px(0.));
+    }
     let rows = state.rows().clone();
     let scrollbar = state.list().clone();
     let horizontal = state.horizontal_scroll().clone();
@@ -620,8 +627,9 @@ fn render_diff(
                                 let painted = state.geometry().borrow().painted_width();
                                 code_width(painted, gutter_width, rem, mode)
                             };
-                            state.notify_visible_file(cx);
-                            if state.record_paint(bounds.size, painted) || rehinted {
+                            let layout_changed = state.record_paint(bounds.size, painted) || rehinted;
+                            state.notify_visible_file(layout_changed, cx);
+                            if layout_changed {
                                 cx.notify();
                             }
                         });
@@ -645,6 +653,7 @@ fn render_diff(
                 },
                 scrollbar.clone(),
                 next,
+                sticky_height,
             ))
         })
         .when(has_rows && !soft_wrap, |this| {
@@ -820,6 +829,8 @@ struct CodePresentation {
     on_line_hover: Option<HoverHandler>,
     selection: gpui_kit::base::TextSelectionHandle,
     selected: Option<SelectedLines>,
+    search: Rc<search::SearchResults>,
+    search_current: Option<usize>,
     drag_anchor: Option<DiffLinePosition>,
     geometry: Rc<std::cell::RefCell<selection::SelectionGeometry>>,
     state: Entity<DiffState>,
@@ -1647,6 +1658,18 @@ fn line_highlights(
             },
         ));
     }
+    for (found_ix, found) in code.search.on_line(file, side, ix) {
+        let opacity = if code.search_current == Some(found_ix) {
+            0.6
+        } else {
+            0.25
+        };
+        let style = HighlightStyle {
+            background_color: Some(cx.theme().warning.opacity(opacity)),
+            ..Default::default()
+        };
+        highlights.push((found.range.clone(), style));
+    }
     highlights
 }
 
@@ -2059,6 +2082,8 @@ mod newline_tests;
 mod review_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]

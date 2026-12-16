@@ -56,7 +56,11 @@ gpui_kit::actions!(
         OpenPullRequest,
         CloseTab,
         CopyFilePath,
-        OpenSettings
+        OpenSettings,
+        FindInDiff,
+        FindNext,
+        FindPrevious,
+        CloseFind
     ]
 );
 
@@ -76,6 +80,11 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("cmd-shift-v", MarkViewed, Some("Sift")),
         KeyBinding::new("cmd-k", ToggleCommandPalette, Some("Sift")),
         KeyBinding::new("cmd-,", OpenSettings, Some("Sift")),
+        KeyBinding::new("cmd-f", FindInDiff, Some("Sift")),
+        KeyBinding::new("escape", CloseFind, Some("SiftFind")),
+        KeyBinding::new("escape", CloseFind, Some("SiftDiff")),
+        KeyBinding::new("enter", FindNext, Some("SiftFind > Input")),
+        KeyBinding::new("shift-enter", FindPrevious, Some("SiftFind > Input")),
         KeyBinding::new("escape", ClosePopover, Some("SiftPopover")),
         KeyBinding::new("cmd-enter", Submit, Some("SiftPopover")),
         KeyBinding::new("escape", ClosePopover, Some("Sift")),
@@ -552,7 +561,10 @@ impl Sift {
                 self.patches.clear();
                 self.file_epoch += 1;
                 self.patch_loading = false;
-                self.diff.update(cx, |diff, cx| diff.set_files([], cx));
+                self.diff.update(cx, |diff, cx| {
+                    diff.close_find(window, cx);
+                    diff.set_files([], cx);
+                });
             }
         }
         cx.notify();

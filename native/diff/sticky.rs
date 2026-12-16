@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ListState, Pixels, Position, Style, Window, point,
@@ -11,6 +13,9 @@ pub(crate) struct StickyHeader {
     header: Option<AnyElement>,
     list: ListState,
     next: Option<usize>,
+    /// Receives the laid-out header height so the caller knows how much of the
+    /// viewport top the sticky overlay covers.
+    reported_height: Rc<Cell<Pixels>>,
 }
 
 impl StickyHeader {
@@ -18,12 +23,14 @@ impl StickyHeader {
         render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
         list: ListState,
         next: Option<usize>,
+        reported_height: Rc<Cell<Pixels>>,
     ) -> Self {
         Self {
             render: Some(Box::new(render)),
             header: None,
             list,
             next,
+            reported_height,
         }
     }
 }
@@ -84,6 +91,7 @@ impl Element for StickyHeader {
                 cx,
             )
             .height;
+        self.reported_height.set(height);
 
         let mut top = bounds.top();
         if let Some(next) = self.next.and_then(|ix| self.list.bounds_for_item(ix)) {
