@@ -1077,4 +1077,80 @@ mod tests {
             ("\tneedle".into(), 1)
         );
     }
+
+    #[gpui::test]
+    fn viewed_button_shows_shortcut_tooltip_when_enabled(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, VisualTestContext, base::Root, point, test::TestQueryExt};
+        use std::time::Duration;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            crate::app::init(cx);
+        });
+        let view = cx.new(|cx| {
+            let mut view = DiffView::new(cx);
+            let files = DiffFile::parse(
+                "diff --git a/file.rs b/file.rs\n--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-old\n+new\n",
+            )
+            .unwrap();
+            view.set_files(files, cx);
+            view.sync_status(
+                DiffViewStatus {
+                    path: Some("file.rs".into()),
+                    files: [("file.rs".into(), Default::default())].into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            view
+        });
+        let window = cx.add_window(|window, cx| {
+            let host = cx.new(|_| Host { view: view.clone() });
+            Root::new(host, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+        cx.run_until_parked();
+
+        let button = cx.update(|window, _| window.find_by_label("Viewed").bounds());
+        cx.simulate_mouse_move(button.center(), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+
+        let tooltip = cx.debug_bounds("tooltip").expect("tooltip is shown");
+        let keycaps = cx
+            .debug_bounds("tooltip-keycaps")
+            .expect("shortcut keycaps are shown");
+        assert!(tooltip.contains(&keycaps.origin));
+
+        // Disabled viewed buttons do not show the shortcut tooltip.
+        cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.sync_status(
+                DiffViewStatus {
+                    path: Some("file.rs".into()),
+                    files: [(
+                        "file.rs".into(),
+                        super::DiffFileStatus {
+                            disabled: true,
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let button = cx.update(|window, _| window.find_by_label("Viewed").bounds());
+        cx.simulate_mouse_move(button.center(), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tooltip").is_none());
+    }
 }
