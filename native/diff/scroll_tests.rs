@@ -250,3 +250,112 @@ fn the_scrollbar_stays_at_the_visible_edge_of_a_wide_patch(cx: &mut TestAppConte
         list.logical_scroll_top().item_ix
     );
 }
+
+#[gpui::test]
+fn visible_file_skips_collapsed_files_and_clears_when_only_collapsed_are_visible(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::RefCell, rc::Rc};
+
+    cx.update(super::test_init);
+    let files = [
+        fixture::modified("first.txt", "a\n", "b\n"),
+        fixture::modified("second.txt", "a\n", "b\n"),
+        fixture::modified("third.txt", "a\n", "b\n"),
+    ];
+    let state = cx.new(|cx| DiffState::new(files, cx));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = cx.update(|cx| {
+        let events = events.clone();
+        cx.subscribe(&state, move |_, event: &super::DiffEvent, _| {
+            if let super::DiffEvent::VisibleFileChanged(path) = event {
+                events.borrow_mut().push(path.clone());
+            }
+        })
+    });
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("first.txt".into())
+    );
+
+    cx.update(|_, cx| state.update(cx, |s, cx| s.set_file_collapsed("first.txt", true, cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("second.txt".into())
+    );
+
+    cx.update(|_, cx| state.update(cx, |s, cx| s.set_file_collapsed("second.txt", true, cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("third.txt".into())
+    );
+
+    cx.update(|_, cx| state.update(cx, |s, cx| s.set_file_collapsed("third.txt", true, cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        None
+    );
+
+    cx.update(|_, cx| state.update(cx, |s, cx| s.set_file_collapsed("second.txt", false, cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("second.txt".into())
+    );
+
+    assert_eq!(
+        events.borrow().as_slice(),
+        [
+            Some("first.txt".into()),
+            Some("second.txt".into()),
+            Some("third.txt".into()),
+            None,
+            Some("second.txt".into()),
+        ]
+    );
+}
+
+#[gpui::test]
+fn visible_file_ignores_expanded_files_below_the_viewport(cx: &mut TestAppContext) {
+    cx.update(super::test_init);
+    let mut files: Vec<_> = (0..20)
+        .map(|ix| fixture::modified(&format!("collapsed-{ix:02}.txt"), "a\n", "b\n"))
+        .collect();
+    files.push(fixture::modified("expanded.txt", "a\n", "b\n"));
+    let state = cx.new(|cx| {
+        let mut state = DiffState::new(files, cx);
+        for ix in 0..20 {
+            state.set_file_collapsed(&format!("collapsed-{ix:02}.txt"), true, cx);
+        }
+        state
+    });
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |_, _| Host { state }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        None,
+        "expanded.txt is below the 200px viewport filled with collapsed headers"
+    );
+
+    cx.update(|_, cx| state.update(cx, |s, cx| s.scroll_to_file("expanded.txt", cx)));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).visible_file().cloned()),
+        Some("expanded.txt".into())
+    );
+}

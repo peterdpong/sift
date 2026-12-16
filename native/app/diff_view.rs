@@ -11,7 +11,7 @@ const UNCHANGED_LINES_PER_EXPAND: usize = 5;
 
 pub(super) enum DiffViewEvent {
     ToggleViewed(String),
-    VisibleFileChanged(String),
+    VisibleFileChanged(Option<String>),
 }
 
 #[derive(Default, PartialEq)]
@@ -46,7 +46,9 @@ impl DiffView {
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.subscribe(&state, |_, _, event, cx| {
                 if let DiffEvent::VisibleFileChanged(path) = event {
-                    cx.emit(DiffViewEvent::VisibleFileChanged(path.to_string()));
+                    cx.emit(DiffViewEvent::VisibleFileChanged(
+                        path.as_ref().map(ToString::to_string),
+                    ));
                 }
             }),
         ];
@@ -100,7 +102,15 @@ impl DiffView {
 
     fn show_files(&mut self, path: Option<&str>, preserve_scroll: bool, cx: &mut Context<Self>) {
         let files = if self.single_file {
-            path.and_then(|path| self.files.iter().find(|file| file.path().as_str() == path))
+            let shown = self
+                .state
+                .read(cx)
+                .files()
+                .first()
+                .map(|file| file.path().to_string());
+            path.or(shown.as_deref())
+                .and_then(|path| self.files.iter().find(|file| file.path().as_str() == path))
+                .or_else(|| self.files.first())
                 .cloned()
                 .into_iter()
                 .collect()
@@ -237,7 +247,7 @@ impl Render for DiffView {
         let header_owner = cx.weak_entity();
         let content = if self.status.loading && self.state.read(cx).files().is_empty() {
             empty_state(loading_spinner()).into_any_element()
-        } else if self.status.path.is_none() {
+        } else if self.state.read(cx).files().is_empty() && self.status.path.is_none() {
             empty_state("No changes").into_any_element()
         } else {
             Diff::new(&self.state)

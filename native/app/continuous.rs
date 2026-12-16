@@ -76,12 +76,16 @@ mod tests {
 }
 
 impl Sift {
-    pub(super) fn set_active_file(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.file.as_ref() == Some(&path) {
+    pub(super) fn set_active_file(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if self.file == path {
             return;
         }
-        self.patch = self.patches.get(&path).cloned().unwrap_or_default();
-        self.file = Some(path);
+        self.patch = path
+            .as_ref()
+            .and_then(|path| self.patches.get(path))
+            .cloned()
+            .unwrap_or_default();
+        self.file = path;
         cx.notify();
     }
 
@@ -117,7 +121,7 @@ impl Sift {
                                 this.jump_file(path, window, cx);
                             }
                         }
-                        this.diff_state(cx).update(cx, |diff, cx| {
+                        let visible = this.diff_state(cx).update(cx, |diff, cx| {
                             for (path, digest) in &this.state.viewed {
                                 if this
                                     .patches
@@ -127,7 +131,13 @@ impl Sift {
                                     diff.set_file_collapsed(path, true, cx);
                                 }
                             }
+                            diff.visible_file().map(ToString::to_string)
                         });
+                        if this.file.as_ref().is_some_and(|path| {
+                            this.diff_state(cx).read(cx).is_file_collapsed(path)
+                        }) {
+                            this.set_active_file(visible, cx);
+                        }
                     }
                     Err(error) => this.error = Some(error),
                 }
@@ -153,7 +163,7 @@ impl Sift {
 
         self.file_list.update(cx, |list, cx| list.select_file(&path, cx));
 
-        self.set_active_file(path.clone(), cx);
+        self.set_active_file(Some(path.clone()), cx);
         gpui_kit::base::TextSelection::clear(window, cx);
         self.diff.update(cx, |diff, cx| diff.focus_file(&path, cx));
         self.workspace.set_file(&tab_id, path);
