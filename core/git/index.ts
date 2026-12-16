@@ -54,10 +54,16 @@ export {
   lookupPullRequest,
 } from './pull-requests';
 export {
+  BRANCH_DELETE_TARGETS,
   MERGE_METHODS,
+  assertBranchName,
+  deletePullRequestBranch,
   mergeMethods,
   pullRequestActionArgs,
+  pullRequestBranchStatus,
   runPullRequestAction,
+  type BranchDeleteTarget,
   type MergeMethod,
   type PullRequestAction,
+  type PullRequestBranchStatus,
 } from './pull-request-actions';

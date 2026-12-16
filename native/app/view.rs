@@ -1539,8 +1539,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn pr_actions_offer_draft_toggle_and_confirm_merges(cx: &mut TestAppContext) {
+    fn pr_actions_show_disabled_merge_while_loading_and_merge_immediately(cx: &mut TestAppContext) {
         use crate::app::pr_actions::MergeMethod;
+        use gpui_kit::test::TestQueryExt;
 
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -1567,6 +1568,15 @@ mod tests {
         assert!(cx.debug_bounds("pr-actions-menu").is_some());
         assert!(cx.debug_bounds("pr-draft-toggle").is_some());
 
+        // While merge methods load, show a disabled squash item with its direct label.
+        let loading_squash = cx
+            .update(|window, _| window.find_by_label("Squash and merge #7 into main").bounds());
+        cx.simulate_click(loading_squash.center(), Default::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(!view.read(cx).pr_actions.busy, "disabled while loading");
+        });
+
         cx.update(|_, cx| {
             view.update(cx, |app, cx| {
                 assert_eq!(app.pr_actions.url, url);
@@ -1576,19 +1586,90 @@ mod tests {
         });
         draw(cx);
         assert!(cx.debug_bounds("pr-merge-rebase").is_some());
+        let rebase = cx
+            .update(|window, _| window.find_by_label("Rebase and merge #7 into main").bounds());
+        assert_eq!(Some(rebase), cx.debug_bounds("pr-merge-rebase"));
+
+        // Clicking a loaded merge option sends it immediately with no confirmation step.
         let squash = cx.debug_bounds("pr-merge-squash").expect("squash option");
         cx.simulate_click(squash.center(), Default::default());
         draw(cx);
-        cx.update(|_, cx| {
-            assert_eq!(view.read(cx).pr_actions.confirm, Some(MergeMethod::Squash))
-        });
-        assert!(cx.debug_bounds("confirm-merge").is_some());
-        assert!(cx.debug_bounds("pr-merge-squash").is_none());
-
-        let cancel = cx.debug_bounds("cancel-merge").unwrap();
-        cx.simulate_click(cancel.center(), Default::default());
-        draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
-        assert!(cx.debug_bounds("pr-merge-squash").is_some());
+        cx.update(|_, cx| {
+            assert!(view.read(cx).pr_actions.busy);
+        });
+    }
+
+    #[gpui::test]
+    fn merged_pr_pill_offers_local_and_remote_branch_deletion(cx: &mut TestAppContext) {
+        use crate::app::pr_actions::BranchStatus;
+        use gpui_kit::test::TestQueryExt;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let url = "https://github.com/sift-test/widget/pull/9".to_string();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.review.as_mut().unwrap().pull_request = Some(crate::model::PullRequest {
+                number: 9,
+                title: "Ship it".into(),
+                url: url.clone(),
+                state: "MERGED".into(),
+                head_ref_name: "feat/ship-it".into(),
+                base_ref_name: "main".into(),
+                ..Default::default()
+            });
+            app
+        });
+        draw(cx);
+        let pill = cx.debug_bounds("pr-status-pill").expect("merged status pill");
+        cx.simulate_click(pill.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("pr-actions-menu").is_some());
+        let local = cx
+            .debug_bounds("pr-delete-local-branch")
+            .expect("local delete option while loading");
+        cx.simulate_click(local.center(), Default::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(!view.read(cx).pr_actions.busy, "disabled while checking branch status");
+        });
+
+        cx.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                app.pr_actions.branch_status = Some(Ok(BranchStatus {
+                    local: true,
+                    local_checked_out: true,
+                    remote: true,
+                }));
+                cx.notify();
+            });
+        });
+        draw(cx);
+        let checked_out = cx.update(|window, _| {
+            window
+                .find_by_label("Delete local branch (checked out)")
+                .bounds()
+        });
+        cx.simulate_click(checked_out.center(), Default::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(
+                !view.read(cx).pr_actions.busy,
+                "cannot delete a branch that is currently checked out"
+            );
+        });
+
+        let remote = cx
+            .debug_bounds("pr-delete-remote-branch")
+            .expect("remote delete option");
+        cx.simulate_click(remote.center(), Default::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(view.read(cx).pr_actions.busy);
+        });
     }
 }

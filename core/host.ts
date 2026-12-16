@@ -7,9 +7,13 @@ import {
   refreshPR,
   lookupPullRequest,
   mergeMethods,
+  pullRequestBranchStatus,
+  deletePullRequestBranch,
   runPullRequestAction,
+  type BranchDeleteTarget,
   type MergeMethod,
   type PullRequestAction,
+  type PullRequestBranchStatus,
   listCommits,
   listBranches,
   checkouts,
@@ -56,6 +60,13 @@ type HostParams = {
   pr: { repo: string; value: string; base?: string };
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
+  pullRequestBranchStatus: { repo: string; url: string; branch: string };
+  deletePullRequestBranch: {
+    repo: string;
+    url: string;
+    branch: string;
+    target: BranchDeleteTarget;
+  };
 };
 
 type HostResults = {
@@ -85,6 +96,8 @@ type HostResults = {
   pr: ReviewRequest;
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
+  pullRequestBranchStatus: PullRequestBranchStatus;
+  deletePullRequestBranch: PullRequestBranchStatus;
 };
 
 type HostMethod = keyof HostParams;
@@ -106,6 +119,8 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'pr',
   'mergeMethods',
   'pullRequestAction',
+  'pullRequestBranchStatus',
+  'deletePullRequestBranch',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -269,6 +284,17 @@ export class HostService {
         break;
       case 'pullRequestAction':
         result = await runPullRequestAction(p.repo, p.url, p.action);
+        break;
+      case 'pullRequestBranchStatus':
+        result = await pullRequestBranchStatus(p.repo, p.url, p.branch);
+        break;
+      case 'deletePullRequestBranch':
+        result = await deletePullRequestBranch(
+          p.repo,
+          p.url,
+          p.branch,
+          p.target,
+        );
         break;
       default:
         throw new Error('Unknown action.');
