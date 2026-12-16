@@ -6,6 +6,24 @@ import { createHash } from 'node:crypto';
 export const hash = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
 
+/** Parse a JSON payload and narrow it with `guard`, returning `undefined` on mismatch. */
+export function parseJson<T>(
+  text: string,
+  guard: (value: unknown) => value is T,
+): T | undefined {
+  const parsed: unknown = JSON.parse(text);
+  return guard(parsed) ? parsed : undefined;
+}
+
+/** Parse a JSON array payload and keep elements matching `guard`. */
+export function parseJsonArray<T>(
+  text: string,
+  guard: (value: unknown) => value is T,
+): T[] {
+  const parsed: unknown = JSON.parse(text);
+  return Array.isArray(parsed) ? parsed.filter(guard) : [];
+}
+
 /**
  * Map items with at most `limit` calls in flight, preserving input order.
  */

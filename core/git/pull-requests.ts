@@ -1,18 +1,78 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { hash } from './util';
-import { runGitText, runCommand, runCommandText } from './command';
+import { hash, parseJson, parseJsonArray } from './util';
+import { runGitText, runCommandText } from './command';
 import {
   branchTips,
+  listRemotes,
   prBaseOf,
   refreshRemoteRef,
   resolveRef,
   resolveReviewRef,
   rootOf,
+  shortBranchName,
   stackBase,
   type BaseCandidate,
 } from './refs';
 import type { PullRequest, Review, ReviewRequest } from './types';
+
+export const PULL_REQUEST_FIELDS =
+  'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url';
+
+type BasePullRequest = Omit<PullRequest, 'comparisonBaseRefName'>;
+type RequiredPullRequestFields =
+  'number' | 'title' | 'url' | 'headRefName' | 'baseRefName';
+
+export type GhPullRequestAuthor = {
+  login?: string | null;
+};
+
+/** Wire shape returned by `gh pr view` / `gh pr list --json`. */
+export type GhPullRequest<T extends BasePullRequest = BasePullRequest> = Pick<
+  T,
+  RequiredPullRequestFields
+> & {
+  [K in keyof Omit<T, RequiredPullRequestFields | 'author'>]?: T[K] | null;
+} & {
+  author?: GhPullRequestAuthor | null;
+};
+
+export function isGhPullRequest(value: unknown): value is GhPullRequest {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'number' in value &&
+    typeof value.number === 'number' &&
+    Number.isInteger(value.number) &&
+    'title' in value &&
+    typeof value.title === 'string' &&
+    'url' in value &&
+    typeof value.url === 'string' &&
+    'headRefName' in value &&
+    typeof value.headRefName === 'string' &&
+    'baseRefName' in value &&
+    typeof value.baseRefName === 'string'
+  );
+}
+
+export function normalizePullRequest(pr: GhPullRequest): BasePullRequest {
+  const author =
+    typeof pr.author?.login === 'string' && pr.author.login
+      ? pr.author.login
+      : 'Unknown author';
+  return {
+    number: pr.number,
+    title: pr.title,
+    body: typeof pr.body === 'string' ? pr.body : '',
+    url: pr.url,
+    author,
+    state: typeof pr.state === 'string' ? pr.state : 'OPEN',
+    isDraft: Boolean(pr.isDraft),
+    headRefName: pr.headRefName,
+    baseRefName: pr.baseRefName,
+    updatedAt: typeof pr.updatedAt === 'string' ? pr.updatedAt : '',
+  };
+}
 
 export async function fetchRepo(repo: string) {
   const root = await rootOf(repo);
@@ -67,58 +127,32 @@ export async function lookupPullRequest(
       ])
     ).trim();
 
-    let branch: string;
-    if (ref.startsWith('refs/heads/')) {
-      // Strip the local ref prefix to get the branch name.
-      branch = ref.slice('refs/heads/'.length);
-    } else if (ref.startsWith('refs/remotes/')) {
-      // Remote refs contain both the remote and branch names.
-      const remoteRef = ref.slice('refs/remotes/'.length);
-      const remotes = (await runGitText(root, ['remote'])).trim().split('\n');
-      const remote = remotes
-        // Prefer the longest matching remote name when prefixes overlap.
-        .sort((a, b) => b.length - a.length)
-        .find((name) => remoteRef.startsWith(`${name}/`));
-
-      if (!remote) {
-        return;
-      }
-      // Remove the remote name and slash to get the branch name.
-      branch = remoteRef.slice(remote.length + 1);
-    } else {
-      // Commit IDs, tags and detached HEAD have no unambiguous PR association.
+    // Commit IDs, tags and detached HEAD have no unambiguous PR association.
+    if (!ref.startsWith('refs/heads/') && !ref.startsWith('refs/remotes/')) {
+      return;
+    }
+    const remotes = ref.startsWith('refs/remotes/')
+      ? await listRemotes(root)
+      : [];
+    const branch = shortBranchName(ref, remotes);
+    if (!branch) {
       return;
     }
 
-    const details = JSON.parse(
-      (
-        await runCommand(
-          'gh',
-          [
-            'pr',
-            'view',
-            '--json',
-            'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url',
-            '--',
-            branch,
-          ],
-          { cwd: root, timeout: 5000 },
-        )
-      ).toString('utf8'),
+    const parsed = parseJson(
+      await runCommandText(
+        'gh',
+        ['pr', 'view', '--json', PULL_REQUEST_FIELDS, '--', branch],
+        { cwd: root, timeout: 5000 },
+      ),
+      isGhPullRequest,
     );
 
-    if (
-      !details ||
-      details.headRefName !== branch ||
-      !Number.isInteger(details.number) ||
-      typeof details.title !== 'string' ||
-      typeof details.body !== 'string' ||
-      typeof details.baseRefName !== 'string'
-    ) {
+    if (!parsed || parsed.headRefName !== branch) {
       return;
     }
 
-    return { ...details, author: details.author?.login || 'Unknown author' };
+    return normalizePullRequest(parsed);
   } catch {
     // Missing gh, authentication, connectivity or a PR must not block a review.
     return;
@@ -129,14 +163,16 @@ export async function lookupPullRequest(
 type PullTip = { number: number; headRefName: string; headRefOid: string };
 
 function isPullTip(value: unknown): value is PullTip {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-  const pull = value as Record<string, unknown>;
   return (
-    Number.isInteger(pull.number) &&
-    typeof pull.headRefName === 'string' &&
-    typeof pull.headRefOid === 'string'
+    typeof value === 'object' &&
+    value !== null &&
+    'number' in value &&
+    typeof value.number === 'number' &&
+    Number.isInteger(value.number) &&
+    'headRefName' in value &&
+    typeof value.headRefName === 'string' &&
+    'headRefOid' in value &&
+    typeof value.headRefOid === 'string'
   );
 }
 
@@ -165,14 +201,10 @@ async function activePullTips(
     ],
     cwd,
   )
-    .then((output): unknown[] => {
-      const parsed: unknown = JSON.parse(output);
-      return Array.isArray(parsed) ? parsed : [];
-    })
-    .catch((): unknown[] => []);
+    .then((output) => parseJsonArray(output, isPullTip))
+    .catch((): PullTip[] => []);
 
   return pulls
-    .filter(isPullTip)
     .filter(
       (other) =>
         other.number !== pr.number && other.headRefName !== pr.headRefName,
@@ -200,19 +232,18 @@ export async function importPR(
   }
 
   // Resolve PR’s title, description, author, branch names, status, and URL.
-  const details = JSON.parse(
+  const parsed = parseJson(
     await runCommandText(
       'gh',
-      [
-        'pr',
-        'view',
-        value,
-        '--json',
-        'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url',
-      ],
+      ['pr', 'view', value, '--json', PULL_REQUEST_FIELDS],
       root,
     ),
+    isGhPullRequest,
   );
+  if (!parsed) {
+    throw new Error('Could not parse pull request metadata from GitHub.');
+  }
+  const details = normalizePullRequest(parsed);
 
   // Use the canonical URL returned by gh to identify the PR's owner/repository.
   const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(
@@ -272,10 +303,8 @@ export async function importPR(
     await refreshRemoteRef(root, comparisonBase, remote);
   }
 
-  // Store the author's login as a string instead of gh's nested author object.
   const metadata: PullRequest = {
     ...details,
-    author: details.author?.login || 'Unknown author',
     comparisonBaseRefName,
   };
 

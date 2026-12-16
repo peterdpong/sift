@@ -1,5 +1,11 @@
 import { runCommandText } from './command';
+import {
+  isGhPullRequest,
+  normalizePullRequest,
+  PULL_REQUEST_FIELDS,
+} from './pull-requests';
 import { rootOf } from './refs';
+import { parseJson } from './util';
 import type { PullRequest } from './types';
 
 export const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -11,8 +17,16 @@ export type PullRequestAction =
   | { type: 'merge'; method: MergeMethod };
 
 const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/;
-const PULL_REQUEST_FIELDS =
-  'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url';
+
+type GhRepoMergeSettings = {
+  squashMergeAllowed?: boolean;
+  mergeCommitAllowed?: boolean;
+  rebaseMergeAllowed?: boolean;
+};
+
+function isGhRepoMergeSettings(value: unknown): value is GhRepoMergeSettings {
+  return typeof value === 'object' && value !== null;
+}
 
 function repositoryOf(url: string) {
   const match = PULL_REQUEST_URL.exec(url);
@@ -47,7 +61,7 @@ export async function mergeMethods(
   url: string,
 ): Promise<MergeMethod[]> {
   const root = await rootOf(repo);
-  const settings = JSON.parse(
+  const parsed = parseJson(
     await runCommandText(
       'gh',
       [
@@ -59,11 +73,15 @@ export async function mergeMethods(
       ],
       root,
     ),
+    isGhRepoMergeSettings,
   );
-  const allowed: Record<MergeMethod, unknown> = {
-    squash: settings.squashMergeAllowed,
-    merge: settings.mergeCommitAllowed,
-    rebase: settings.rebaseMergeAllowed,
+  if (!parsed) {
+    return [];
+  }
+  const allowed: Record<MergeMethod, boolean | undefined> = {
+    squash: parsed.squashMergeAllowed,
+    merge: parsed.mergeCommitAllowed,
+    rebase: parsed.rebaseMergeAllowed,
   };
   return MERGE_METHODS.filter((method) => allowed[method] === true);
 }
@@ -75,12 +93,16 @@ export async function runPullRequestAction(
 ): Promise<PullRequest> {
   const root = await rootOf(repo);
   await runCommandText('gh', pullRequestActionArgs(url, action), root);
-  const details = JSON.parse(
+  const parsed = parseJson(
     await runCommandText(
       'gh',
       ['pr', 'view', url, '--json', PULL_REQUEST_FIELDS],
       root,
     ),
+    isGhPullRequest,
   );
-  return { ...details, author: details.author?.login || 'Unknown author' };
+  if (!parsed) {
+    throw new Error('Could not parse pull request metadata from GitHub.');
+  }
+  return normalizePullRequest(parsed);
 }
