@@ -595,6 +595,7 @@ mod tests {
             settings_open: false,
             settings_focus: cx.focus_handle(),
             settings_section: Default::default(),
+            storage_settings: Default::default(),
             review: Some(Review {
                 files,
                 ..Default::default()
@@ -1645,5 +1646,79 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
         assert!(cx.debug_bounds("pr-merge-squash").is_some());
+    }
+
+    #[gpui::test]
+    fn storage_settings_display_per_repo_metadata_and_confirm_clear(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.storage_settings.repos = Some(Ok(vec![
+                crate::model::RepoStorageSummary {
+                    repo: "/repos/alpha".into(),
+                    name: "alpha".into(),
+                    storage_dir: "/repos/alpha/.git/sift".into(),
+                    total_bytes: 4096,
+                    review_count: 2,
+                    viewed_files: 3,
+                    comment_count: 1,
+                    thread_count: 1,
+                    pr_cache_count: 1,
+                    corrupt_count: 0,
+                    stale_count: 1,
+                    stale_bytes: 1024,
+                    error: None,
+                },
+                crate::model::RepoStorageSummary {
+                    repo: "/repos/beta".into(),
+                    name: "beta".into(),
+                    storage_dir: "/repos/beta/.git/sift".into(),
+                    ..Default::default()
+                },
+            ]));
+            app
+        });
+
+        cx.update(|window, cx| view.update(cx, |app, cx| app.open_settings(window, cx)));
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+
+        let nav = cx.debug_bounds("settings-nav-storage").expect("storage nav");
+        cx.simulate_click(nav.center(), Default::default());
+        draw(cx);
+
+        assert!(cx.debug_bounds("storage-repo-0").is_some());
+        assert!(cx.debug_bounds("storage-repo-1").is_some());
+        assert!(cx.debug_bounds("storage-prune-0").is_some());
+        assert!(cx.debug_bounds("storage-prune-1").is_none());
+
+        let clear = cx.debug_bounds("storage-clear-0").expect("clear button");
+        cx.simulate_click(clear.center(), Default::default());
+        draw(cx);
+
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).storage_settings.confirm_clear.as_deref(),
+                Some("/repos/alpha")
+            );
+        });
+        assert!(cx.debug_bounds("storage-confirm-clear-0").is_some());
+        assert!(cx.debug_bounds("storage-clear-0").is_none());
+
+        let cancel = cx
+            .debug_bounds("storage-cancel-clear-0")
+            .expect("cancel button");
+        cx.simulate_click(cancel.center(), Default::default());
+        draw(cx);
+
+        cx.update(|_, cx| {
+            assert_eq!(view.read(cx).storage_settings.confirm_clear, None);
+        });
+        assert!(cx.debug_bounds("storage-clear-0").is_some());
     }
 }

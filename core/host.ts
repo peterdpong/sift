@@ -15,6 +15,12 @@ import {
   checkouts,
 } from './git';
 import { readReviewState, updateReviewState } from './review-state';
+import {
+  clearRepoStorage,
+  inspectReposStorage,
+  inspectRepoStorage,
+  pruneRepoStorage,
+} from './storage';
 import { ReviewCache } from './review-cache';
 import { workingTrees, type WorkingTreeState } from './git/worktree';
 import type {
@@ -22,10 +28,12 @@ import type {
   CommitPage,
   FilePatch,
   PullRequest,
+  RepoStorageSummary,
   Review,
   ReviewPatch,
   ReviewRequest,
   ReviewState,
+  StorageCleanupResult,
 } from './types';
 
 type HostParams = {
@@ -56,6 +64,9 @@ type HostParams = {
   pr: { repo: string; value: string; base?: string };
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
+  storage: { repos: string[] };
+  pruneStorage: { repo: string };
+  clearStorage: { repo: string };
 };
 
 type HostResults = {
@@ -85,6 +96,9 @@ type HostResults = {
   pr: ReviewRequest;
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
+  storage: RepoStorageSummary[];
+  pruneStorage: { summary: RepoStorageSummary; pruned: StorageCleanupResult };
+  clearStorage: { summary: RepoStorageSummary; cleared: StorageCleanupResult };
 };
 
 type HostMethod = keyof HostParams;
@@ -106,6 +120,8 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'pr',
   'mergeMethods',
   'pullRequestAction',
+  'pruneStorage',
+  'clearStorage',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -118,10 +134,26 @@ function repoOf(params: unknown): unknown {
   return 'repo' in params ? params.repo : undefined;
 }
 
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
 export class HostService {
   private closed = false;
   private reviewCache = new ReviewCache();
+  private lastPruned = new Map<string, number>();
   constructor(readonly initial?: ReviewRequest) {}
+
+  private schedulePrune(repo: string) {
+    if (this.closed) {
+      return;
+    }
+    const now = Date.now();
+    const previous = this.lastPruned.get(repo) ?? 0;
+    if (now - previous < PRUNE_INTERVAL_MS) {
+      return;
+    }
+    this.lastPruned.set(repo, now);
+    void pruneRepoStorage(repo).catch(() => {});
+  }
   call(method: 'init'): Promise<HostResults['init']>;
   call<M extends HostMethod>(
     method: M,
@@ -162,6 +194,7 @@ export class HostService {
           : review.files[0]?.path;
         const state = await readReviewState(review);
         const patch = path ? await filePatch(review, path) : undefined;
+        this.schedulePrune(review.repo);
 
         result = {
           review,
@@ -180,6 +213,7 @@ export class HostService {
         break;
       case 'review': {
         const review = await inspect(p);
+        this.schedulePrune(review.repo);
         // The desktop validates viewed markers against patches as they load.
         // Revalidating every marker here would eagerly read deferred diffs.
         result = {
@@ -254,10 +288,14 @@ export class HostService {
       case 'fetch': {
         const request = p.review && (await refreshPR(await inspect(p.review)));
         if (request) {
+          this.lastPruned.set(request.repo, Date.now());
+          await pruneRepoStorage(request.repo).catch(() => {});
           result = { request };
           break;
         }
         await fetchRepo(p.repo);
+        this.lastPruned.set(p.repo, Date.now());
+        await pruneRepoStorage(p.repo).catch(() => {});
         result = true;
         break;
       }
@@ -267,9 +305,39 @@ export class HostService {
       case 'mergeMethods':
         result = await mergeMethods(p.repo, p.url);
         break;
-      case 'pullRequestAction':
-        result = await runPullRequestAction(p.repo, p.url, p.action);
+      case 'pullRequestAction': {
+        const pr = await runPullRequestAction(p.repo, p.url, p.action);
+        if (p.action.type === 'merge') {
+          this.lastPruned.set(p.repo, Date.now());
+          await pruneRepoStorage(p.repo, {
+            mergedPrUrl: pr.url || p.url,
+            mergedBranch: pr.headRefName,
+          }).catch(() => {});
+        }
+        result = pr;
         break;
+      }
+      case 'storage':
+        result = await inspectReposStorage(p.repos);
+        break;
+      case 'pruneStorage': {
+        const pruned = await pruneRepoStorage(p.repo);
+        this.lastPruned.set(p.repo, Date.now());
+        result = {
+          summary: await inspectRepoStorage(p.repo),
+          pruned,
+        };
+        break;
+      }
+      case 'clearStorage': {
+        const cleared = await clearRepoStorage(p.repo);
+        this.lastPruned.set(p.repo, Date.now());
+        result = {
+          summary: await inspectRepoStorage(p.repo),
+          cleared,
+        };
+        break;
+      }
       default:
         throw new Error('Unknown action.');
     }
@@ -279,5 +347,6 @@ export class HostService {
   close() {
     this.closed = true;
     this.reviewCache.clear();
+    this.lastPruned.clear();
   }
 }

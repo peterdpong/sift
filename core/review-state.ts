@@ -7,24 +7,38 @@ import { readJson, serialize, writeJson } from './json-file';
 const VIEWED_VALIDATION_CONCURRENCY = 8;
 
 /**
+ * Metadata stamped on each review state file so stale entries can be
+ * matched back to deleted branches or closed/merged pull requests.
+ */
+export type ReviewStateMeta = {
+  head: string;
+  base: string;
+  mode: Review['mode'];
+  updatedAt: string;
+  prUrl?: string;
+};
+
+/**
  * Per-review state kept in the repository's Git directory.
  * Viewed markers map a path to the digest of the patch that was viewed.
  */
-export type ReviewState = { viewed: Record<string, string> };
+export type ReviewState = {
+  viewed: Record<string, string>;
+  meta?: ReviewStateMeta;
+};
 
 // Git directory lookups, keyed by repository root.
 const reviewStateDirs = new Map<string, Promise<string>>();
 
-function reviewStateDir(repo: string) {
+/** Locate `<git-dir>/sift` without creating it on disk. */
+export function resolveReviewStateDir(repo: string) {
   let dir = reviewStateDirs.get(repo);
   if (!dir) {
     dir = (async () => {
       const gitDir = (
         await git(repo, ['rev-parse', '--absolute-git-dir'])
       ).trim();
-      const dir = path.join(gitDir, 'sift');
-      await mkdir(dir, { recursive: true });
-      return dir;
+      return path.join(gitDir, 'sift');
     })();
 
     dir.catch(() => reviewStateDirs.delete(repo));
@@ -34,11 +48,12 @@ function reviewStateDir(repo: string) {
   return dir;
 }
 
-async function reviewStatePath(review: Review) {
-  return path.join(
-    await reviewStateDir(review.repo),
-    `${review.scopeKey}.json`,
-  );
+async function reviewStatePath(review: Review, ensureDir = false) {
+  const dir = await resolveReviewStateDir(review.repo);
+  if (ensureDir) {
+    await mkdir(dir, { recursive: true });
+  }
+  return path.join(dir, `${review.scopeKey}.json`);
 }
 
 /** Read the saved state as-is, without checking viewed markers. */
@@ -93,10 +108,24 @@ export async function updateReviewState(
   const state = await serialize(
     `${review.repo}\0${review.scopeKey}`,
     async () => {
-      const file = await reviewStatePath(review);
+      const file = await reviewStatePath(review, true);
       const state = await readStoredState(file);
       before = { ...state.viewed };
       change(state);
+      const head =
+        review.head === 'HEAD' &&
+        review.branch &&
+        review.branch !== 'detached HEAD'
+          ? review.branch
+          : review.head;
+      const prUrl = review.pullRequest?.url || state.meta?.prUrl;
+      state.meta = {
+        head,
+        base: review.base,
+        mode: review.mode,
+        updatedAt: new Date().toISOString(),
+        ...(prUrl ? { prUrl } : {}),
+      };
       await writeJson(file, state);
       return state;
     },
