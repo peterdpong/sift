@@ -1,4 +1,7 @@
 use super::controls::*;
+use super::depth_slider::{
+    ReviewDepth, depth_transition, fold_crease_alpha, slice_visible_at_depth,
+};
 use super::popover::popover_surface;
 use super::*;
 use crate::diff::highlight::highlight_path_lines;
@@ -9,11 +12,15 @@ use crate::model::{
 use crate::theme::*;
 use gpui_kit::{
     assets::IconName,
-    base::input::HighlightStyleResolver as _,
+    base::{input::HighlightStyleResolver as _, motion},
     component::{ActiveTheme as _, Icon},
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+
+fn estimated_code_height(slice: &IntentSlice) -> f32 {
+    (slice.lines.len() as f32) * 20. + 26.
+}
 
 type SliceHighlights = Vec<Vec<(Range<usize>, SharedString)>>;
 
@@ -24,6 +31,7 @@ pub(super) struct IntentViewState {
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) collapsed_chapters: HashSet<String>,
+    pub(super) slice_overrides: HashMap<String, bool>,
     pub(super) mechanical_expanded: bool,
     highlights: HashMap<String, SliceHighlights>,
 }
@@ -35,6 +43,7 @@ impl IntentViewState {
         self.loading = false;
         self.error = None;
         self.collapsed_chapters.clear();
+        self.slice_overrides.clear();
         self.mechanical_expanded = false;
         self.highlights.clear();
     }
@@ -199,14 +208,12 @@ impl Sift {
         if self.review.is_none() {
             return;
         }
-        self.view_mode = match self.view_mode {
-            ReviewViewMode::FullDiff => ReviewViewMode::Intent,
-            ReviewViewMode::Intent => ReviewViewMode::FullDiff,
+        let target = if self.review_depth.is_intent_mode() {
+            ReviewDepth::FullDiff
+        } else {
+            ReviewDepth::Intent
         };
-        if self.view_mode == ReviewViewMode::Intent {
-            self.ensure_intent_cache_and_providers(window, cx);
-        }
-        cx.notify();
+        self.set_review_depth(target, window, cx);
     }
 
     pub(super) fn load_review_intent(
@@ -259,6 +266,7 @@ impl Sift {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.review_depth = ReviewDepth::FullDiff;
         self.view_mode = ReviewViewMode::FullDiff;
         self.jump_file(path, window, cx);
         cx.notify();
@@ -343,18 +351,75 @@ impl Sift {
             .into_any_element()
     }
 
-    fn render_intent_slice(&self, slice: &IntentSlice, cx: &mut Context<Self>) -> AnyElement {
+    fn render_intent_slice(
+        &self,
+        slice: &IntentSlice,
+        unfolded: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette();
         let jump_path = slice.path.clone();
         let jump_id = SharedString::from(format!("intent-open-{}", slice.id));
         let slice_selector = format!("intent-slice-{}", slice.id);
+        let code_selector = format!("intent-slice-code-{}", slice.id);
 
-        let mut code_rows = column().w_full();
-        for (idx, line) in slice.lines.iter().enumerate() {
-            let captures = self.intent_state.line_captures(&slice.id, idx);
-            code_rows = code_rows.child(render_diff_line(line, captures, cx));
-        }
+        let pleat = motion::transition(
+            SharedString::from(format!("intent-pleat-{}", slice.id)),
+            if unfolded { 1.0_f32 } else { 0.0_f32 },
+            depth_transition(),
+            window,
+            cx,
+        );
+        let show_code = unfolded || pleat > 0.005;
 
+        let code_block = if show_code {
+            let mut code_rows = column().w_full();
+            for (idx, line) in slice.lines.iter().enumerate() {
+                let captures = self.intent_state.line_captures(&slice.id, idx);
+                code_rows = code_rows.child(render_diff_line(line, captures, cx));
+            }
+            let scroll = div()
+                .id(SharedString::from(format!("slice-code-{}", slice.id)))
+                .debug_selector(move || code_selector.clone())
+                .w_full()
+                .overflow_x_scroll()
+                .child(code_rows);
+
+            if pleat >= 0.995 && unfolded {
+                Some(scroll.into_any_element())
+            } else {
+                let est_h = estimated_code_height(slice);
+                let crease_shadow = Hsla {
+                    h: 0.0,
+                    s: 0.0,
+                    l: 0.0,
+                    a: fold_crease_alpha(pleat),
+                };
+                Some(
+                    div()
+                        .relative()
+                        .w_full()
+                        .max_h(px((est_h * pleat).max(0.)))
+                        .overflow_hidden()
+                        .child(scroll)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(8.))
+                                .bg(crease_shadow),
+                        )
+                        .into_any_element(),
+                )
+            }
+        } else {
+            None
+        };
+
+        let toggle_slice_id = slice.id.clone();
         column()
             .id(SharedString::from(slice.id.clone()))
             .debug_selector(move || slice_selector.clone())
@@ -368,9 +433,28 @@ impl Sift {
                     .justify_between()
                     .child(
                         row()
+                            .id(SharedString::from(format!("slice-toggle-{}", slice.id)))
                             .flex_1()
                             .min_w_0()
+                            .h_full()
+                            .cursor_pointer()
                             .gap(px(8.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.intent_state
+                                    .slice_overrides
+                                    .insert(toggle_slice_id.clone(), !unfolded);
+                                cx.notify();
+                            }))
+                            .child(
+                                Icon::new(if unfolded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(12.))
+                                .flex_shrink_0()
+                                .text_color(rgb(p.muted)),
+                            )
                             .child(
                                 div()
                                     .min_w_0()
@@ -413,22 +497,18 @@ impl Sift {
                             })),
                     ),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!("slice-code-{}", slice.id)))
-                    .w_full()
-                    .overflow_x_scroll()
-                    .child(code_rows),
-            )
+            .children(code_block)
             .into_any_element()
     }
 
     fn render_intent_chapter(
         &self,
         chapter: &IntentChapter,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette();
+        let depth = self.review_depth;
         let collapsed = self.intent_state.collapsed_chapters.contains(&chapter.id);
         let toggle_id = chapter.id.clone();
         let chapter_selector = format!("intent-chapter-{}", chapter.id);
@@ -436,7 +516,13 @@ impl Sift {
         let mut body = column().w_full();
         if !collapsed {
             for slice in &chapter.slices {
-                body = body.child(self.render_intent_slice(slice, cx));
+                let unfolded = self
+                    .intent_state
+                    .slice_overrides
+                    .get(&slice.id)
+                    .copied()
+                    .unwrap_or_else(|| slice_visible_at_depth(slice, depth));
+                body = body.child(self.render_intent_slice(slice, unfolded, window, cx));
             }
         }
 
@@ -502,13 +588,22 @@ impl Sift {
     fn render_mechanical_fold(
         &self,
         mechanical: &[IntentMechanicalFile],
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette();
         let expanded = self.intent_state.mechanical_expanded;
+        let pleat = motion::transition(
+            "intent-mechanical-pleat",
+            if expanded { 1.0_f32 } else { 0.0_f32 },
+            depth_transition(),
+            window,
+            cx,
+        );
+        let render_list = expanded || pleat > 0.005;
 
         let mut list = column().w_full();
-        if expanded {
+        if render_list {
             for file in mechanical {
                 let jump_path = file.path.clone();
                 list = list.child(
@@ -605,7 +700,20 @@ impl Sift {
                             )),
                     ),
             )
-            .when(expanded, |d| d.child(list))
+            .when(render_list, |d| {
+                if pleat >= 0.995 && expanded {
+                    d.child(list)
+                } else {
+                    let est_h = (mechanical.len() as f32) * LIST_ROW_HEIGHT + 8.;
+                    d.child(
+                        div()
+                            .w_full()
+                            .max_h(px((est_h * pleat).max(0.)))
+                            .overflow_hidden()
+                            .child(list),
+                    )
+                }
+            })
             .into_any_element()
     }
 
@@ -710,7 +818,11 @@ impl Sift {
             .into_any_element()
     }
 
-    pub(super) fn intent_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn intent_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = palette();
         if self.intent_state.loading && self.intent_state.intent.is_none() {
             return div()
@@ -776,11 +888,11 @@ impl Sift {
         }
 
         for chapter in &intent.chapters {
-            content = content.child(self.render_intent_chapter(chapter, cx));
+            content = content.child(self.render_intent_chapter(chapter, window, cx));
         }
 
         if !intent.mechanical.is_empty() {
-            content = content.child(self.render_mechanical_fold(&intent.mechanical, cx));
+            content = content.child(self.render_mechanical_fold(&intent.mechanical, window, cx));
         }
 
         div()

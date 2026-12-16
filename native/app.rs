@@ -21,6 +21,7 @@ mod commits;
 mod continuous;
 use commits::CommitPicker;
 mod controls;
+mod depth_slider;
 mod diff_view;
 mod file_list;
 mod file_tree;
@@ -36,6 +37,7 @@ mod working_tree;
 use diff_view::{DiffFileStatus, DiffView, DiffViewEvent, DiffViewStatus};
 use file_list::{FileList, FileListEvent};
 use branch_popover::BranchPopover;
+use depth_slider::ReviewDepth;
 gpui_kit::actions!(
     sift,
     [
@@ -53,6 +55,12 @@ gpui_kit::actions!(
         ToggleWrap,
         ToggleSingleFile,
         ToggleIntentView,
+        DepthOverview,
+        DepthIntent,
+        DepthExpanded,
+        DepthFullDiff,
+        StepDepthOut,
+        StepDepthIn,
         Fetch,
         ChooseCommits,
         OpenPullRequest,
@@ -78,6 +86,12 @@ fn bind_shortcuts(cx: &mut App) {
         KeyBinding::new("cmd-shift-v", MarkViewed, Some("Sift")),
         KeyBinding::new("cmd-k", ToggleCommandPalette, Some("Sift")),
         KeyBinding::new("cmd-shift-i", ToggleIntentView, Some("Sift")),
+        KeyBinding::new("cmd-1", DepthOverview, Some("Sift")),
+        KeyBinding::new("cmd-2", DepthIntent, Some("Sift")),
+        KeyBinding::new("cmd-3", DepthExpanded, Some("Sift")),
+        KeyBinding::new("cmd-4", DepthFullDiff, Some("Sift")),
+        KeyBinding::new("cmd-[", StepDepthOut, Some("Sift")),
+        KeyBinding::new("cmd-]", StepDepthIn, Some("Sift")),
         KeyBinding::new("cmd-,", OpenSettings, Some("Sift")),
         KeyBinding::new("escape", ClosePopover, Some("SiftPopover")),
         KeyBinding::new("cmd-enter", Submit, Some("SiftPopover")),
@@ -113,6 +127,7 @@ pub struct Sift {
     diff: Entity<DiffView>,
     file_list: Entity<FileList>,
     view_mode: ReviewViewMode,
+    review_depth: ReviewDepth,
     intent_state: intent_view::IntentViewState,
     intent_epoch: u64,
     providers: Vec<ProviderInfo>,
@@ -200,6 +215,7 @@ impl Sift {
             diff,
             file_list,
             view_mode: ReviewViewMode::FullDiff,
+            review_depth: ReviewDepth::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
             providers: Vec::new(),
