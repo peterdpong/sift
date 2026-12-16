@@ -2,6 +2,7 @@ use super::*;
 use super::branch_comparison::branch_comparison;
 use super::controls::*;
 use super::popover::*;
+use super::tooltip::TooltipExt as _;
 use super::view::SIDEBAR_WIDTH;
 use crate::model::{PullRequest, PullRequestStatus};
 use crate::theme::*;
@@ -9,10 +10,12 @@ use gpui_kit::{
     assets::IconName,
     base::{Button as BaseButton, Popup},
     component::{
-        Icon, TitleBar,
+        Icon, Sizable as _, TitleBar,
+        input::{Textarea, TextareaState},
         text::{TextView, TextViewStyle},
     },
 };
+use std::rc::Rc;
 
 const COLLAPSED_HEADER_WIDTH: f32 = 112.;
 // Match the spacing between header pills.
@@ -21,10 +24,15 @@ pub(super) const PR_CARD_GAP: f32 = 2.;
 const PR_CARD_PADDING_Y: f32 = 8.;
 pub(super) const PR_CARD_LINK_INSET: f32 = 4.;
 
+pub(super) type SavePrDescriptionDone = Box<dyn FnOnce(Result<(), String>, &mut Window, &mut App)>;
+pub(super) type SavePrDescription =
+    Rc<dyn Fn(String, SavePrDescriptionDone, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 pub(super) struct PrDescription {
     pub(super) id: SharedString,
     pub(super) pull_request: PullRequest,
+    pub(super) on_save: Option<SavePrDescription>,
 }
 
 #[derive(Default)]
@@ -32,13 +40,17 @@ struct PrDescriptionState {
     open: bool,
     trigger_hovered: bool,
     content_hovered: bool,
+    editing: bool,
+    saving: bool,
+    error: Option<String>,
+    editor: Option<Entity<TextareaState>>,
     close_task: Option<Task<()>>,
 }
 
 impl PrDescriptionState {
     fn update_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_task = None;
-        if self.trigger_hovered || self.content_hovered {
+        if self.trigger_hovered || self.content_hovered || self.editing || self.saving {
             if !self.open {
                 self.open = true;
                 cx.notify();
@@ -50,13 +62,103 @@ impl PrDescriptionState {
                     .timer(std::time::Duration::from_millis(150))
                     .await;
                 let _ = this.update_in(cx, |state, _, cx| {
-                    if !state.trigger_hovered && !state.content_hovered {
+                    if !state.trigger_hovered
+                        && !state.content_hovered
+                        && !state.editing
+                        && !state.saving
+                    {
                         state.open = false;
                         cx.notify();
                     }
                 });
             }));
         }
+    }
+
+    fn start_editing(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.editing = true;
+        self.error = None;
+        self.close_task = None;
+        let editor = self
+            .editor
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .placeholder("Add a description…")
+                        .auto_grow(5, 14)
+                })
+            })
+            .clone();
+        editor.update(cx, |input, cx| {
+            input.set_value(body.to_owned(), window, cx);
+            let line = body.bytes().filter(|&b| b == b'\n').count() as u32;
+            let character = body
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .encode_utf16()
+                .count() as u32;
+            input.set_cursor_position(
+                gpui_kit::component::input::Position::new(line, character),
+                window,
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    fn cancel_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.editing = false;
+        self.error = None;
+        self.update_hover(window, cx);
+        cx.notify();
+    }
+
+    fn submit_edit(
+        &mut self,
+        on_save: &SavePrDescription,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editing || self.saving {
+            return;
+        }
+        let body = self
+            .editor
+            .as_ref()
+            .map(|editor| editor.read(cx).value().to_string())
+            .unwrap_or_default();
+        self.saving = true;
+        self.error = None;
+        cx.notify();
+        let weak = cx.entity().downgrade();
+        on_save(
+            body,
+            Box::new(move |result, window, cx| {
+                window.defer(cx, move |window, cx| {
+                    _ = weak.update(cx, |state, cx| {
+                        state.saving = false;
+                        match result {
+                            Ok(()) => {
+                                state.editing = false;
+                                state.error = None;
+                                state.update_hover(window, cx);
+                            }
+                            Err(error) => {
+                                state.error = Some(error);
+                            }
+                        }
+                        cx.notify();
+                    });
+                });
+            }),
+            window,
+            cx,
+        );
     }
 }
 
@@ -66,9 +168,20 @@ impl RenderOnce for PrDescription {
             window.use_keyed_state((ElementId::from(self.id.clone()), "hover"), cx, |_, _| {
                 PrDescriptionState::default()
             });
-        let open = state.read(cx).open;
+        let (open, editing, saving, error, editor) = {
+            let s = state.read(cx);
+            (
+                s.open,
+                s.editing,
+                s.saving,
+                s.error.clone(),
+                s.editor.clone(),
+            )
+        };
         let motion = PopoverMotion::new(format!("{}-motion", self.id), open, window, cx);
         let pr = self.pull_request;
+        let on_save = self.on_save;
+        let can_edit = on_save.is_some() && !pr.url.is_empty();
 
         let popup = Popup::new(
             self.id,
@@ -92,58 +205,165 @@ impl RenderOnce for PrDescription {
             return popup;
         }
 
-        popup.content(
-            motion.apply(
-                popover_surface()
-                    .id("pr-description-card")
-                    .debug_selector(|| "pr-description-content".into())
-                    .relative()
-                    // The text-only trigger is inset from the surrounding pill.
-                    .left(px(-HEADER_PILL_PADDING - 1.))
-                    .w(px(444.))
-                    .px(px(HEADER_PILL_PADDING))
-                    .py(px(PR_CARD_PADDING_Y))
-                    .gap(px(PR_CARD_GAP))
-                    .whitespace_normal()
-                    .on_hover(window.listener_for(&state, |state, hovered, window, cx| {
-                        state.content_hovered = *hovered;
-                        state.update_hover(window, cx);
-                    }))
+        let submit_action = on_save.clone();
+        let save_click = on_save;
+        let card = popover_surface()
+            .id("pr-description-card")
+            .debug_selector(|| "pr-description-content".into())
+            .relative()
+            // The text-only trigger is inset from the surrounding pill.
+            .left(px(-HEADER_PILL_PADDING - 1.))
+            .w(px(444.))
+            .px(px(HEADER_PILL_PADDING))
+            .py(px(PR_CARD_PADDING_Y))
+            .gap(px(PR_CARD_GAP))
+            .whitespace_normal()
+            .when(editing, |d| {
+                d.key_context("SiftPopover")
+                    .on_action(window.listener_for(
+                        &state,
+                        |state, _: &ClosePopover, window, cx| state.cancel_editing(window, cx),
+                    ))
+                    .when_some(submit_action, |d, on_save| {
+                        d.on_action(window.listener_for(
+                            &state,
+                            move |state, _: &Submit, window, cx| {
+                                state.submit_edit(&on_save, window, cx)
+                            },
+                        ))
+                    })
+            })
+            .on_hover(window.listener_for(&state, |state, hovered, window, cx| {
+                state.content_hovered = *hovered;
+                state.update_hover(window, cx);
+            }))
+            .child(
+                row()
+                    .items_start()
+                    .gap(px(UI_SPACING))
                     .child(
-                        row()
-                            .items_start()
-                            .gap(px(UI_SPACING))
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(PR_CARD_GAP))
                             .child(
-                                column()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(PR_CARD_GAP))
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "pr-card-title".into())
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(pr.title.clone()),
-                                    )
-                                    .child(
-                                        pull_request_meta(&pr)
-                                            .debug_selector(|| "pr-card-meta".into()),
-                                    ),
+                                div()
+                                    .debug_selector(|| "pr-card-title".into())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(pr.title.clone()),
                             )
-                            .when(!pr.url.is_empty(), |d| {
-                                let url = pr.url.clone();
-                                d.child(
+                            .child(
+                                pull_request_meta(&pr)
+                                    .debug_selector(|| "pr-card-meta".into()),
+                            ),
+                    )
+                    .when(!pr.url.is_empty(), |d| {
+                        let url = pr.url.clone();
+                        let edit_body = pr.body.clone();
+                        d.child(
+                            row()
+                                .gap(px(PR_CARD_LINK_INSET))
+                                .mt(px(PR_CARD_LINK_INSET - PR_CARD_PADDING_Y - 1.))
+                                .mr(px(PR_CARD_LINK_INSET - HEADER_PILL_PADDING - 1.))
+                                .when(can_edit && !editing, |d| {
+                                    d.child(
+                                        pill_button("edit-pr-description", "Edit", None)
+                                            .debug_selector(|| "edit-pr-description".into())
+                                            .h(px(22.))
+                                            .px(px(8.))
+                                            .rounded(px(POPOVER_RADIUS - PR_CARD_LINK_INSET))
+                                            .on_click(window.listener_for(
+                                                &state,
+                                                move |state, _, window, cx| {
+                                                    state.start_editing(&edit_body, window, cx);
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(
                                     pill_button("open-pr-browser", "GitHub ↗", None)
                                         .debug_selector(|| "open-pr-browser".into())
                                         .h(px(22.))
                                         .px(px(8.))
                                         .rounded(px(POPOVER_RADIUS - PR_CARD_LINK_INSET))
-                                        .mt(px(PR_CARD_LINK_INSET - PR_CARD_PADDING_Y - 1.))
-                                        .mr(px(PR_CARD_LINK_INSET - HEADER_PILL_PADDING - 1.))
                                         .on_click(move |_, _, cx| cx.open_url(&url)),
+                                ),
+                        )
+                    }),
+            )
+            .map(|d| {
+                if editing && let Some(editor) = &editor {
+                    d.child(
+                        column()
+                            .id("pr-description-editor-form")
+                            .debug_selector(|| "pr-description-editor".into())
+                            .pt(px(UI_SPACING))
+                            .gap(px(UI_SPACING))
+                            .child(
+                                Textarea::new(editor)
+                                    .small()
+                                    .disabled(saving)
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .bg(rgb(palette().bg))
+                                    .border_1()
+                                    .border_color(rgb(palette().border))
+                                    .text_size(px(12.))
+                                    .aria_label("Pull request description"),
+                            )
+                            .when_some(error, |d, error| {
+                                d.child(
+                                    div()
+                                        .debug_selector(|| "pr-description-error".into())
+                                        .text_color(rgb(palette().danger))
+                                        .child(error),
                                 )
-                            }),
+                            })
+                            .child(
+                                row()
+                                    .justify_end()
+                                    .gap(px(UI_SPACING))
+                                    .child(
+                                        pill_button("cancel-pr-description", "Cancel", None)
+                                            .debug_selector(|| "cancel-pr-description".into())
+                                            .with_shortcut_tooltip(
+                                                "Cancel",
+                                                &ClosePopover,
+                                                "SiftPopover",
+                                            )
+                                            .disabled(saving)
+                                            .on_click(window.listener_for(
+                                                &state,
+                                                |state, _, window, cx| {
+                                                    state.cancel_editing(window, cx);
+                                                },
+                                            )),
+                                    )
+                                    .when_some(save_click, |d, on_save| {
+                                        d.child(
+                                            pill_button(
+                                                "save-pr-description",
+                                                if saving { "Saving…" } else { "Save" },
+                                                None,
+                                            )
+                                            .debug_selector(|| "save-pr-description".into())
+                                            .with_shortcut_tooltip(
+                                                "Save",
+                                                &Submit,
+                                                "SiftPopover",
+                                            )
+                                            .disabled(saving)
+                                            .on_click(window.listener_for(
+                                                &state,
+                                                move |state, _, window, cx| {
+                                                    state.submit_edit(&on_save, window, cx);
+                                                },
+                                            )),
+                                        )
+                                    }),
+                            ),
                     )
-                    .child(
+                } else {
+                    d.child(
                         div()
                             .id("pull-request-description")
                             .debug_selector(|| "pr-card-description".into())
@@ -151,7 +371,8 @@ impl RenderOnce for PrDescription {
                             .overflow_y_scroll()
                             .map(|d| {
                                 if pr.body.trim().is_empty() {
-                                    d.text_color(rgb(palette().muted)).child("No description provided.")
+                                    d.text_color(rgb(palette().muted))
+                                        .child("No description provided.")
                                 } else {
                                     let body = pr.body.trim_end().to_owned();
                                     d.child(
@@ -162,9 +383,11 @@ impl RenderOnce for PrDescription {
                                     )
                                 }
                             }),
-                    ),
-            ),
-        )
+                    )
+                }
+            });
+
+        popup.content(motion.apply(card))
     }
 }
 
@@ -216,6 +439,48 @@ fn pull_request_skeleton(width: Option<Pixels>) -> impl IntoElement {
 }
 
 impl Sift {
+    fn save_pr_description(
+        &mut self,
+        key: String,
+        repo: String,
+        url: String,
+        body: String,
+        done: Box<dyn FnOnce(Result<(), String>, &mut Window, &mut App)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend.is_none() {
+            done(
+                Err("The local service is unavailable. Restart Sift.".into()),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.rpc(
+            "pullRequestAction",
+            json!({
+                "repo": repo,
+                "url": url,
+                "action": { "type": "editBody", "body": body },
+            }),
+            window,
+            cx,
+            move |this, result, window, cx| match result.and_then(decode::<PullRequest>) {
+                Ok(pr) => {
+                    this.pull_requests.insert(key.clone(), pr.clone());
+                    if let Some(review) = this.review.as_mut().filter(|r| r.key == key) {
+                        review.pull_request = Some(pr);
+                    }
+                    done(Ok(()), window, cx);
+                }
+                Err(error) => {
+                    done(Err(error), window, cx);
+                }
+            },
+        );
+    }
+
     fn sidebar_toggle(&self, cx: &mut Context<Self>) -> BaseButton {
         shortcut_icon_button(
             "toggle-sidebar",
@@ -326,6 +591,31 @@ impl Sift {
                                                         )
                                                         .into(),
                                                         pull_request: pr.clone(),
+                                                        on_save: (!pr.url.is_empty()).then(|| {
+                                                            let owner = cx.entity().downgrade();
+                                                            let key = review.key.clone();
+                                                            let repo = review.request.repo.clone();
+                                                            let url = pr.url.clone();
+                                                            let save: SavePrDescription = Rc::new(
+                                                                move |body: String,
+                                                                      done: SavePrDescriptionDone,
+                                                                      window: &mut Window,
+                                                                      cx: &mut App| {
+                                                                    _ = owner.update(cx, |this, cx| {
+                                                                        this.save_pr_description(
+                                                                            key.clone(),
+                                                                            repo.clone(),
+                                                                            url.clone(),
+                                                                            body,
+                                                                            done,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    });
+                                                                },
+                                                            );
+                                                            save
+                                                        }),
                                                     }),
                                                 ),
                                         )

@@ -41,6 +41,18 @@ test('pull request actions map to gh commands for the PR URL', () => {
       URL,
     ]);
   }
+  assert.deepEqual(
+    pullRequestActionArgs(URL, { type: 'editBody', body: 'New body' }),
+    ['pr', 'edit', URL, '--body-file', '-'],
+  );
+  assert.throws(
+    () =>
+      pullRequestActionArgs(URL, {
+        type: 'editBody',
+        body: 42 as unknown as string,
+      }),
+    /description must be text/,
+  );
   assert.throws(
     () =>
       pullRequestActionArgs(URL, {
@@ -70,6 +82,7 @@ test('merge methods and actions run gh in the repository', async (t) => {
 
   const bin = path.join(root, 'bin');
   const log = path.join(root, 'gh.log');
+  const bodyLog = path.join(root, 'body.txt');
   await mkdir(bin);
   const details = {
     number: 42,
@@ -91,8 +104,14 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
 if (args[0] === 'repo') {
   process.stdout.write(JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: true }));
+} else if (args[1] === 'edit') {
+  fs.writeFileSync(${JSON.stringify(bodyLog)}, fs.readFileSync(0, 'utf8'));
 } else if (args[1] === 'view') {
-  process.stdout.write(${JSON.stringify(JSON.stringify(details))});
+  const details = ${JSON.stringify(details)};
+  if (fs.existsSync(${JSON.stringify(bodyLog)})) {
+    details.body = fs.readFileSync(${JSON.stringify(bodyLog)}, 'utf8');
+  }
+  process.stdout.write(JSON.stringify(details));
 }
 `,
     { mode: 0o755 },
@@ -119,6 +138,12 @@ if (args[0] === 'repo') {
     url: URL,
     action: { type: 'draft' },
   });
+  const edited = await host.call('pullRequestAction', {
+    repo,
+    url: URL,
+    action: { type: 'editBody', body: '## Summary\n- Updated from Sift\n' },
+  });
+  assert.equal(edited.body, '## Summary\n- Updated from Sift\n');
 
   const calls = (await readFile(log, 'utf8'))
     .trim()
@@ -141,6 +166,14 @@ if (args[0] === 'repo') {
       'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url',
     ],
     ['pr', 'ready', '--undo', URL],
+    [
+      'pr',
+      'view',
+      URL,
+      '--json',
+      'number,title,body,author,state,isDraft,headRefName,baseRefName,updatedAt,url',
+    ],
+    ['pr', 'edit', URL, '--body-file', '-'],
     [
       'pr',
       'view',
