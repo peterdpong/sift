@@ -254,6 +254,118 @@ pub struct WorkingReview {
     pub patch: FilePatch,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStorageSummary {
+    pub repo: String,
+    pub name: String,
+    pub storage_dir: String,
+    pub total_bytes: u64,
+    pub review_count: usize,
+    pub viewed_files: usize,
+    pub comment_count: usize,
+    pub thread_count: usize,
+    pub pr_cache_count: usize,
+    pub corrupt_count: usize,
+    pub stale_count: usize,
+    pub stale_bytes: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl RepoStorageSummary {
+    pub fn is_empty(&self) -> bool {
+        self.total_bytes == 0
+            && self.review_count == 0
+            && self.pr_cache_count == 0
+            && self.corrupt_count == 0
+    }
+
+    pub fn detail_line(&self) -> String {
+        if let Some(error) = &self.error {
+            return error.clone();
+        }
+        if self.is_empty() {
+            return "No stored metadata".into();
+        }
+        let mut parts = Vec::new();
+        if self.review_count > 0 {
+            parts.push(plural(self.review_count, "review", "reviews"));
+        }
+        if self.viewed_files > 0 {
+            parts.push(format!("{} viewed", self.viewed_files));
+        }
+        if self.comment_count > 0 {
+            parts.push(plural(self.comment_count, "comment", "comments"));
+        }
+        if self.thread_count > 0 {
+            parts.push(plural(self.thread_count, "thread", "threads"));
+        }
+        if self.pr_cache_count > 0 {
+            parts.push(plural(self.pr_cache_count, "PR cache", "PR caches"));
+        }
+        if self.corrupt_count > 0 {
+            parts.push(plural(self.corrupt_count, "corrupt file", "corrupt files"));
+        }
+        if self.stale_count > 0 {
+            parts.push(format!(
+                "{} stale ({})",
+                self.stale_count,
+                format_bytes(self.stale_bytes)
+            ));
+        }
+        parts.join(" · ")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCleanupResult {
+    pub removed_files: usize,
+    pub removed_bytes: u64,
+    pub removed_refs: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneStorageResponse {
+    pub summary: RepoStorageSummary,
+    #[allow(dead_code)]
+    pub pruned: StorageCleanupResult,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearStorageResponse {
+    pub summary: RepoStorageSummary,
+    #[allow(dead_code)]
+    pub cleared: StorageCleanupResult,
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if value < MB {
+        format!("{:.1} KB", value / KB)
+    } else if value < GB {
+        format!("{:.1} MB", value / MB)
+    } else {
+        format!("{:.1} GB", value / GB)
+    }
+}
+
+fn plural(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +496,44 @@ mod tests {
         assert_eq!(
             review.comparison_refs(),
             ("main".into(), "checked-out-feature".into())
+        );
+    }
+
+    #[test]
+    fn repo_storage_summary_formats_sizes_and_details() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
+
+        let empty = RepoStorageSummary {
+            repo: "/repo".into(),
+            name: "repo".into(),
+            storage_dir: "/repo/.git/sift".into(),
+            ..Default::default()
+        };
+        assert!(empty.is_empty());
+        assert_eq!(empty.detail_line(), "No stored metadata");
+
+        let populated = RepoStorageSummary {
+            repo: "/repo".into(),
+            name: "repo".into(),
+            storage_dir: "/repo/.git/sift".into(),
+            total_bytes: 4096,
+            review_count: 2,
+            viewed_files: 5,
+            comment_count: 1,
+            thread_count: 3,
+            pr_cache_count: 1,
+            corrupt_count: 0,
+            stale_count: 1,
+            stale_bytes: 1024,
+            error: None,
+        };
+        assert!(!populated.is_empty());
+        assert_eq!(
+            populated.detail_line(),
+            "2 reviews · 5 viewed · 1 comment · 3 threads · 1 PR cache · 1 stale (1.0 KB)"
         );
     }
 }
