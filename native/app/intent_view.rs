@@ -1,12 +1,21 @@
 use super::controls::*;
+use super::popover::popover_surface;
 use super::*;
+use crate::diff::highlight::highlight_path_lines;
 use crate::model::{
     IntentChapter, IntentDiffLine, IntentMechanicalFile, IntentSlice, OutsideIntentItem,
     ProviderInfo, ReviewIntent,
 };
 use crate::theme::*;
-use gpui_kit::{assets::IconName, component::Icon};
-use std::collections::HashSet;
+use gpui_kit::{
+    assets::IconName,
+    base::input::HighlightStyleResolver as _,
+    component::{ActiveTheme as _, Icon},
+};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+type SliceHighlights = Vec<Vec<(Range<usize>, SharedString)>>;
 
 #[derive(Default)]
 pub(super) struct IntentViewState {
@@ -16,6 +25,7 @@ pub(super) struct IntentViewState {
     pub(super) error: Option<String>,
     pub(super) collapsed_chapters: HashSet<String>,
     pub(super) mechanical_expanded: bool,
+    highlights: HashMap<String, SliceHighlights>,
 }
 
 impl IntentViewState {
@@ -26,6 +36,29 @@ impl IntentViewState {
         self.error = None;
         self.collapsed_chapters.clear();
         self.mechanical_expanded = false;
+        self.highlights.clear();
+    }
+
+    pub(super) fn set_intent(&mut self, intent: Option<ReviewIntent>) {
+        self.highlights.clear();
+        if let Some(ref data) = intent {
+            for chapter in &data.chapters {
+                for slice in &chapter.slices {
+                    let texts: Vec<&str> = slice.lines.iter().map(|l| l.text.as_str()).collect();
+                    let spans = highlight_path_lines(&slice.path, &texts);
+                    self.highlights.insert(slice.id.clone(), spans);
+                }
+            }
+        }
+        self.intent = intent;
+    }
+
+    fn line_captures(&self, slice_id: &str, line_idx: usize) -> &[(Range<usize>, SharedString)] {
+        self.highlights
+            .get(slice_id)
+            .and_then(|lines| lines.get(line_idx))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 }
 
@@ -33,54 +66,25 @@ pub(super) fn attached_provider(providers: &[ProviderInfo]) -> Option<&ProviderI
     providers.iter().find(|provider| provider.available)
 }
 
-fn tier_badge(tier: &str) -> (&'static str, u32) {
+fn render_diff_line(
+    line: &IntentDiffLine,
+    captures: &[(Range<usize>, SharedString)],
+    cx: &App,
+) -> Div {
     let p = palette();
-    match tier {
-        "core" => ("Core", p.blue),
-        "risk" => ("Risk", p.danger),
-        "test" => ("Test", p.purple),
-        _ => ("Supporting", p.muted),
-    }
-}
+    let mono = cx.theme().mono_font_family.clone();
 
-fn risk_badge(risk: &str) -> (&'static str, u32) {
-    let p = palette();
-    match risk {
-        "high" => ("High risk", p.danger),
-        "low" => ("Low risk", p.muted),
-        _ => ("Medium risk", p.warning),
-    }
-}
-
-fn badge_pill(label: impl Into<SharedString>, color: u32) -> Div {
-    div()
-        .px(px(7.))
-        .py(px(1.))
-        .rounded_full()
-        .border_1()
-        .border_color(rgb(palette().border))
-        .bg(rgb(palette().subpanel))
-        .text_size(px(11.))
-        .line_height(px(15.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(color))
-        .child(label.into())
-}
-
-fn render_diff_line(line: &IntentDiffLine) -> Div {
-    let p = palette();
     if line.kind == "hunk" {
-        return div()
+        return row()
             .w_full()
-            .px(px(10.))
-            .py(px(3.))
+            .h(px(24.))
+            .px(px(12.))
             .bg(rgb(p.subpanel))
-            .border_b_1()
+            .border_y_1()
             .border_color(rgb(p.border))
             .text_size(px(11.))
-            .line_height(px(16.))
             .text_color(rgb(p.muted))
-            .font_family("Menlo")
+            .font_family(mono)
             .child(line.text.clone());
     }
 
@@ -89,27 +93,49 @@ fn render_diff_line(line: &IntentDiffLine) -> Div {
         "del" => (p.diff_deleted_bg, "−", p.danger),
         _ => (p.bg, " ", p.muted),
     };
-    let old_label = line
-        .old_line
-        .map(|n| n.to_string())
-        .unwrap_or_default();
-    let new_label = line
-        .new_line
-        .map(|n| n.to_string())
-        .unwrap_or_default();
+    let old_label = line.old_line.map(|n| n.to_string()).unwrap_or_default();
+    let new_label = line.new_line.map(|n| n.to_string()).unwrap_or_default();
+
+    let highlight_theme = cx.theme().highlight_theme.as_ref();
+    let mut highlights = Vec::with_capacity(captures.len());
+    for (range, name) in captures {
+        if range.end <= line.text.len()
+            && let Some(style) = highlight_theme.style(name)
+        {
+            highlights.push((range.clone(), style));
+        }
+    }
+
+    let code = if highlights.is_empty() {
+        div()
+            .flex_1()
+            .min_w_0()
+            .pr(px(12.))
+            .text_color(rgb(p.text))
+            .whitespace_nowrap()
+            .child(line.text.clone())
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .pr(px(12.))
+            .text_color(rgb(p.text))
+            .whitespace_nowrap()
+            .child(StyledText::new(line.text.clone()).with_highlights(highlights))
+    };
 
     row()
         .w_full()
         .gap_0()
         .bg(rgb(bg))
         .text_size(px(12.))
-        .line_height(px(18.))
-        .font_family("Menlo")
+        .line_height(px(20.))
+        .font_family(mono)
         .child(
             div()
-                .w(px(38.))
+                .w(px(40.))
                 .flex_shrink_0()
-                .pr(px(6.))
+                .pr(px(8.))
                 .text_right()
                 .text_size(px(11.))
                 .text_color(rgb(p.muted))
@@ -117,9 +143,9 @@ fn render_diff_line(line: &IntentDiffLine) -> Div {
         )
         .child(
             div()
-                .w(px(38.))
+                .w(px(40.))
                 .flex_shrink_0()
-                .pr(px(6.))
+                .pr(px(8.))
                 .text_right()
                 .text_size(px(11.))
                 .text_color(rgb(p.muted))
@@ -133,15 +159,7 @@ fn render_diff_line(line: &IntentDiffLine) -> Div {
                 .text_color(rgb(marker_color))
                 .child(marker),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .pr(px(10.))
-                .text_color(rgb(p.text))
-                .whitespace_nowrap()
-                .child(line.text.clone()),
-        )
+        .child(code)
 }
 
 impl Sift {
@@ -223,7 +241,7 @@ impl Sift {
                 this.intent_state.cache_checked = true;
                 match result.and_then(decode::<Option<ReviewIntent>>) {
                     Ok(intent) => {
-                        this.intent_state.intent = intent;
+                        this.intent_state.set_intent(intent);
                         this.intent_state.error = None;
                     }
                     Err(error) => {
@@ -246,65 +264,70 @@ impl Sift {
         cx.notify();
     }
 
-    fn render_outside_intent_card(
+    fn render_outside_intent_section(
         &self,
         items: &[OutsideIntentItem],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette();
-        let mut list = column().gap(px(8.));
+        let mut rows = column().w_full();
         for item in items {
-            let (risk_label, risk_color) = risk_badge(&item.risk);
             let jump_path = item.path.clone();
-            let line_label = match (item.start_line, item.end_line) {
-                (Some(s), Some(e)) if e > s => format!("{}:{s}–{e}", item.path),
-                (Some(s), _) => format!("{}:{s}", item.path),
-                _ => item.path.clone(),
-            };
-            list = list.child(
-                column()
-                    .p(px(10.))
-                    .gap(px(4.))
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(rgb(p.surface))
-                    .border_1()
+            rows = rows.child(
+                row()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .justify_between()
+                    .gap(px(10.))
+                    .border_b_1()
                     .border_color(rgb(p.border))
                     .child(
                         row()
-                            .justify_between()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(8.))
                             .child(
-                                row()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(12.))
-                                            .text_color(rgb(p.text))
-                                            .child(item.title.clone()),
-                                    )
-                                    .child(badge_pill(risk_label, risk_color)),
+                                Icon::new(IconName::TriangleAlert)
+                                    .size(px(12.))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(if item.risk == "high" {
+                                        p.danger
+                                    } else {
+                                        p.warning
+                                    })),
                             )
                             .child(
-                                pill_button(
-                                    SharedString::from(format!("outside-jump-{}", item.id)),
-                                    line_label,
-                                    Some(IconName::ArrowRight),
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(p.text))
+                                    .truncate()
+                                    .child(item.title.clone()),
+                            )
+                            .when(!item.reason.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(p.muted))
+                                        .truncate()
+                                        .child(item.reason.clone()),
                                 )
-                                .h(px(22.))
-                                .px(px(8.))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_file_in_full_diff(jump_path.clone(), window, cx);
-                                })),
-                            ),
+                            }),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(rgb(p.muted))
-                            .child(item.reason.clone()),
+                        pill_button(
+                            SharedString::from(format!("outside-jump-{}", item.id)),
+                            item.path.clone(),
+                            None,
+                        )
+                        .h(px(22.))
+                        .px(px(8.))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_file_in_full_diff(jump_path.clone(), window, cx);
+                        })),
                     ),
             );
         }
@@ -312,127 +335,82 @@ impl Sift {
         column()
             .id("intent-outside-card")
             .debug_selector(|| "intent-outside-card".into())
-            .p(px(12.))
-            .gap(px(8.))
-            .rounded(px(CONTROL_RADIUS + 2.))
-            .bg(rgb(p.panel))
-            .border_1()
+            .w_full()
+            .bg(rgb(p.subpanel))
+            .border_l_2()
             .border_color(rgb(p.warning))
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(
-                        Icon::new(IconName::TriangleAlert)
-                            .size(px(14.))
-                            .text_color(rgb(p.warning)),
-                    )
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(12.))
-                            .text_color(rgb(p.text))
-                            .child(format!(
-                                "Outside stated intent ({})",
-                                items.len()
-                            )),
-                    ),
-            )
-            .child(list)
+            .child(rows)
             .into_any_element()
     }
 
     fn render_intent_slice(&self, slice: &IntentSlice, cx: &mut Context<Self>) -> AnyElement {
         let p = palette();
-        let (tier_label, tier_color) = tier_badge(&slice.tier);
         let jump_path = slice.path.clone();
         let jump_id = SharedString::from(format!("intent-open-{}", slice.id));
         let slice_selector = format!("intent-slice-{}", slice.id);
-        let range_label = if slice.end_line > slice.start_line {
-            format!("L{}–{}", slice.start_line, slice.end_line)
-        } else {
-            format!("L{}", slice.start_line)
-        };
 
         let mut code_rows = column().w_full();
-        for line in &slice.lines {
-            code_rows = code_rows.child(render_diff_line(line));
+        for (idx, line) in slice.lines.iter().enumerate() {
+            let captures = self.intent_state.line_captures(&slice.id, idx);
+            code_rows = code_rows.child(render_diff_line(line, captures, cx));
         }
 
         column()
             .id(SharedString::from(slice.id.clone()))
             .debug_selector(move || slice_selector.clone())
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
+            .w_full()
+            .border_b_1()
             .border_color(rgb(p.border))
             .bg(rgb(p.bg))
-            .overflow_hidden()
             .child(
-                column()
-                    .px(px(10.))
-                    .py(px(8.))
-                    .gap(px(4.))
-                    .bg(rgb(p.subpanel))
-                    .border_b_1()
-                    .border_color(rgb(p.border))
+                file_header_row()
+                    .px(px(12.))
+                    .justify_between()
                     .child(
                         row()
-                            .justify_between()
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(8.))
                             .child(
-                                row()
-                                    .flex_1()
+                                div()
                                     .min_w_0()
-                                    .gap(px(6.))
-                                    .child(badge_pill(tier_label, tier_color))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .font_family("Menlo")
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(p.text))
-                                            .child(slice.path.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(p.muted))
-                                            .child(range_label),
-                                    )
-                                    .child(
-                                        row()
-                                            .flex_shrink_0()
-                                            .gap(px(4.))
-                                            .text_size(px(11.))
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(p.success))
-                                                    .child(format!("+{}", slice.added)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(p.danger))
-                                                    .child(format!("−{}", slice.removed)),
-                                            ),
-                                    ),
+                                    .truncate()
+                                    .text_color(rgb(p.text))
+                                    .child(slice.path.clone()),
                             )
                             .child(
-                                pill_button(jump_id, "Open in diff", Some(IconName::ArrowRight))
-                                    .h(px(22.))
-                                    .px(px(8.))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_file_in_full_diff(jump_path.clone(), window, cx);
-                                    })),
-                            ),
+                                row()
+                                    .flex_shrink_0()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(p.success))
+                                            .child(format!("+{}", slice.added)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(rgb(p.danger))
+                                            .child(format!("−{}", slice.removed)),
+                                    ),
+                            )
+                            .when(!slice.rationale.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(p.muted))
+                                        .child(slice.rationale.clone()),
+                                )
+                            }),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(rgb(p.text))
-                            .child(slice.rationale.clone()),
+                        pill_button(jump_id, "Open", Some(IconName::ArrowRight))
+                            .h(px(22.))
+                            .px(px(8.))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_file_in_full_diff(jump_path.clone(), window, cx);
+                            })),
                     ),
             )
             .child(
@@ -447,7 +425,6 @@ impl Sift {
 
     fn render_intent_chapter(
         &self,
-        index: usize,
         chapter: &IntentChapter,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -456,7 +433,7 @@ impl Sift {
         let toggle_id = chapter.id.clone();
         let chapter_selector = format!("intent-chapter-{}", chapter.id);
 
-        let mut body = column().gap(px(10.));
+        let mut body = column().w_full();
         if !collapsed {
             for slice in &chapter.slices {
                 body = body.child(self.render_intent_slice(slice, cx));
@@ -466,16 +443,21 @@ impl Sift {
         column()
             .id(SharedString::from(chapter.id.clone()))
             .debug_selector(move || chapter_selector.clone())
-            .p(px(12.))
-            .gap(px(10.))
-            .rounded(px(CONTROL_RADIUS + 2.))
-            .bg(rgb(p.panel))
-            .border_1()
-            .border_color(rgb(p.border))
+            .w_full()
             .child(
                 div()
                     .id(SharedString::from(format!("chapter-toggle-{}", chapter.id)))
                     .cursor_pointer()
+                    .w_full()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .bg(rgb(p.panel))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .hover(|d| d.bg(rgb(p.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.intent_state.collapsed_chapters.remove(&toggle_id) {
                             this.intent_state
@@ -485,74 +467,33 @@ impl Sift {
                         cx.notify();
                     }))
                     .child(
-                        row()
-                            .items_start()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .size(px(20.))
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(rgb(p.selected))
-                                    .border_1()
-                                    .border_color(rgb(p.selected_border))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(p.text))
-                                    .child(format!("{}", index + 1)),
-                            )
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(13.))
-                                            .line_height(px(18.))
-                                            .text_color(rgb(p.text))
-                                            .child(chapter.title.clone()),
-                                    )
-                                    .when(!chapter.summary.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .line_height(px(17.))
-                                                .text_color(rgb(p.muted))
-                                                .child(chapter.summary.clone()),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                row()
-                                    .flex_shrink_0()
-                                    .gap(px(6.))
-                                    .text_size(px(11.))
-                                    .text_color(rgb(p.muted))
-                                    .child(format!(
-                                        "{} {}",
-                                        chapter.slices.len(),
-                                        if chapter.slices.len() == 1 {
-                                            "slice"
-                                        } else {
-                                            "slices"
-                                        }
-                                    ))
-                                    .child(
-                                        Icon::new(if collapsed {
-                                            IconName::ChevronRight
-                                        } else {
-                                            IconName::ChevronDown
-                                        })
-                                        .size(px(13.))
-                                        .text_color(rgb(p.muted)),
-                                    ),
-                            ),
-                    ),
+                        Icon::new(if collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(px(12.))
+                        .text_color(rgb(p.muted)),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.))
+                            .text_color(rgb(p.text))
+                            .truncate()
+                            .child(chapter.title.clone()),
+                    )
+                    .when(!chapter.summary.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(p.muted))
+                                .truncate()
+                                .child(chapter.summary.clone()),
+                        )
+                    }),
             )
             .when(!collapsed, |d| d.child(body))
             .into_any_element()
@@ -565,9 +506,8 @@ impl Sift {
     ) -> AnyElement {
         let p = palette();
         let expanded = self.intent_state.mechanical_expanded;
-        let total_lines: usize = mechanical.iter().map(|f| f.added + f.removed).sum();
 
-        let mut list = column().gap(px(4.));
+        let mut list = column().w_full();
         if expanded {
             for file in mechanical {
                 let jump_path = file.path.clone();
@@ -575,53 +515,42 @@ impl Sift {
                     div()
                         .id(SharedString::from(format!("mech-{}", file.path)))
                         .cursor_pointer()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(px(CONTROL_RADIUS))
+                        .w_full()
+                        .h(px(LIST_ROW_HEIGHT))
+                        .px(px(28.))
+                        .border_b_1()
+                        .border_color(rgb(p.border))
                         .hover(|d| d.bg(rgb(p.hover)))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_file_in_full_diff(jump_path.clone(), window, cx);
                         }))
                         .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(p.text))
+                                .truncate()
+                                .child(file.path.clone()),
+                        )
+                        .child(
                             row()
-                                .justify_between()
-                                .gap(px(8.))
+                                .flex_shrink_0()
+                                .gap(px(4.))
+                                .text_size(px(11.))
                                 .child(
-                                    row()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .font_family("Menlo")
-                                                .text_size(px(12.))
-                                                .text_color(rgb(p.text))
-                                                .truncate()
-                                                .child(file.path.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(rgb(p.muted))
-                                                .truncate()
-                                                .child(file.reason.clone()),
-                                        ),
+                                    div()
+                                        .text_color(rgb(p.success))
+                                        .child(format!("+{}", file.added)),
                                 )
                                 .child(
-                                    row()
-                                        .flex_shrink_0()
-                                        .gap(px(4.))
-                                        .text_size(px(11.))
-                                        .child(
-                                            div()
-                                                .text_color(rgb(p.success))
-                                                .child(format!("+{}", file.added)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(rgb(p.danger))
-                                                .child(format!("−{}", file.removed)),
-                                        ),
+                                    div()
+                                        .text_color(rgb(p.danger))
+                                        .child(format!("−{}", file.removed)),
                                 ),
                         ),
                 );
@@ -631,60 +560,49 @@ impl Sift {
         column()
             .id("intent-mechanical-card")
             .debug_selector(|| "intent-mechanical-card".into())
-            .p(px(10.))
-            .gap(px(8.))
-            .rounded(px(CONTROL_RADIUS + 2.))
-            .bg(rgb(p.subpanel))
-            .border_1()
-            .border_color(rgb(p.border))
+            .w_full()
             .child(
                 div()
                     .id("intent-mechanical-toggle")
                     .debug_selector(|| "intent-mechanical-toggle".into())
                     .cursor_pointer()
+                    .w_full()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .bg(rgb(p.subpanel))
+                    .border_b_1()
+                    .border_color(rgb(p.border))
+                    .hover(|d| d.bg(rgb(p.hover)))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.intent_state.mechanical_expanded =
                             !this.intent_state.mechanical_expanded;
                         cx.notify();
                     }))
                     .child(
-                        row()
-                            .justify_between()
-                            .child(
-                                row()
-                                    .gap(px(6.))
-                                    .child(
-                                        Icon::new(if expanded {
-                                            IconName::ChevronDown
-                                        } else {
-                                            IconName::ChevronRight
-                                        })
-                                        .size(px(13.))
-                                        .text_color(rgb(p.muted)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(p.text))
-                                            .child(format!(
-                                                "Mechanical & folded files ({} {}, {} changed lines)",
-                                                mechanical.len(),
-                                                if mechanical.len() == 1 {
-                                                    "file"
-                                                } else {
-                                                    "files"
-                                                },
-                                                total_lines
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(p.muted))
-                                    .child(if expanded { "Hide" } else { "Expand" }),
-                            ),
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(px(12.))
+                        .text_color(rgb(p.muted)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(p.muted))
+                            .child(format!(
+                                "{} folded {}",
+                                mechanical.len(),
+                                if mechanical.len() == 1 {
+                                    "file"
+                                } else {
+                                    "files"
+                                },
+                            )),
                     ),
             )
             .when(expanded, |d| d.child(list))
@@ -693,29 +611,22 @@ impl Sift {
 
     fn render_intent_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette();
-        let file_count = self.review.as_ref().map_or(0, |r| r.files.len());
-        let (added, removed) = self.file_list.read(cx).counts();
         let attached = attached_provider(&self.providers);
-        let provider_status = if self.providers_loading && !self.providers_loaded {
-            ("Checking local coding agents…".to_owned(), p.muted, None)
+        let (status_label, dot_color, hint) = if self.providers_loading && !self.providers_loaded {
+            ("Checking local agents…".to_owned(), p.muted, None)
         } else if let Some(provider) = attached {
-            (
-                format!("{} attached and ready", provider.label),
-                p.success,
-                None,
-            )
+            (format!("{} ready", provider.label), p.success, None)
         } else {
             let hint = self
                 .providers
                 .first()
-                .map(|item| item.install_hint.clone())
-                .unwrap_or_else(|| "Install a local coding agent CLI on PATH.".into());
-            (
-                "No local coding agent attached".to_owned(),
-                p.warning,
-                Some(hint),
-            )
+                .map(|item| item.install_hint.clone());
+            ("No local agent".to_owned(), p.warning, hint)
         };
+
+        let run_label = attached
+            .map(|provider| format!("Run with {}", provider.label))
+            .unwrap_or_else(|| "Run with agent".into());
 
         div()
             .id("intent-prompt")
@@ -728,91 +639,44 @@ impl Sift {
             .p(px(24.))
             .bg(rgb(p.bg))
             .child(
-                column()
-                    .w_full()
-                    .max_w(px(480.))
-                    .p(px(18.))
-                    .gap(px(12.))
-                    .rounded(px(CONTROL_RADIUS + 2.))
-                    .bg(rgb(p.panel))
-                    .border_1()
-                    .border_color(rgb(p.border))
+                popover_surface()
+                    .w(px(340.))
+                    .p(px(POPOVER_PADDING))
+                    .gap(px(10.))
                     .child(
                         row()
-                            .gap(px(8.))
-                            .child(
-                                Icon::new(IconName::Sparkles)
-                                    .size(px(16.))
-                                    .text_color(rgb(p.purple)),
-                            )
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(14.))
-                                    .text_color(rgb(p.text))
-                                    .child("Run Intent View analysis?"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(18.))
-                            .text_color(rgb(p.muted))
-                            .child(format!(
-                                "Sift will send a read-only prompt covering {} files (+{added} / −{removed}) to your attached local coding agent to extract the core behavioral hunks, flag out-of-scope edits, and fold mechanical noise. Results are cached for this diff.",
-                                file_count
-                            )),
-                    )
-                    .child(
-                        column()
-                            .p(px(10.))
-                            .gap(px(4.))
-                            .rounded(px(CONTROL_RADIUS))
-                            .bg(rgb(p.subpanel))
-                            .border_1()
-                            .border_color(rgb(p.border))
+                            .justify_between()
                             .child(
                                 row()
-                                    .justify_between()
+                                    .gap(px(6.))
+                                    .child(div().size(px(7.)).rounded_full().bg(rgb(dot_color)))
                                     .child(
-                                        row()
-                                            .gap(px(6.))
-                                            .child(
-                                                div()
-                                                    .size(px(7.))
-                                                    .rounded_full()
-                                                    .bg(rgb(provider_status.1)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rgb(p.text))
-                                                    .child(provider_status.0),
-                                            ),
-                                    )
-                                    .child(
-                                        pill_button(
-                                            "intent-recheck-providers",
-                                            "Recheck",
-                                            Some(IconName::RefreshCw),
-                                        )
-                                        .h(px(22.))
-                                        .px(px(8.))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.load_providers(window, cx);
-                                        })),
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(p.text))
+                                            .child(status_label),
                                     ),
                             )
-                            .when_some(provider_status.2, |d, hint| {
-                                d.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(p.muted))
-                                        .child(hint),
+                            .child(
+                                icon_button(
+                                    "intent-recheck-providers",
+                                    "Recheck local agents",
+                                    IconName::RefreshCw,
                                 )
-                            }),
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.load_providers(window, cx);
+                                })),
+                            ),
                     )
+                    .when_some(hint, |d, hint| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(rgb(p.muted))
+                                .child(hint),
+                        )
+                    })
                     .when_some(self.intent_state.error.clone(), |d, err| {
                         d.child(
                             div()
@@ -823,31 +687,23 @@ impl Sift {
                     })
                     .child(
                         row()
-                            .pt(px(2.))
-                            .gap(px(8.))
+                            .gap(px(UI_SPACING))
                             .child(
-                                pill_button(
-                                    "intent-run-agent",
-                                    "Run AI intent analysis",
-                                    Some(IconName::Sparkles),
-                                )
-                                .debug_selector(|| "intent-run-agent".into())
-                                .disabled(attached.is_none() || self.intent_state.loading)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.load_review_intent("agent", true, window, cx);
-                                })),
+                                pill_button("intent-run-agent", run_label, None)
+                                    .debug_selector(|| "intent-run-agent".into())
+                                    .when(attached.is_some(), selected_surface)
+                                    .disabled(attached.is_none() || self.intent_state.loading)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.load_review_intent("agent", true, window, cx);
+                                    })),
                             )
                             .child(
-                                pill_button(
-                                    "intent-run-heuristic",
-                                    "Preview structural grouping",
-                                    Some(IconName::Files),
-                                )
-                                .debug_selector(|| "intent-run-heuristic".into())
-                                .disabled(self.intent_state.loading)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.load_review_intent("heuristic", false, window, cx);
-                                })),
+                                pill_button("intent-run-heuristic", "Preview", None)
+                                    .debug_selector(|| "intent-run-heuristic".into())
+                                    .disabled(self.intent_state.loading)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.load_review_intent("heuristic", false, window, cx);
+                                    })),
                             ),
                     ),
             )
@@ -860,12 +716,7 @@ impl Sift {
             return div()
                 .flex_1()
                 .h_full()
-                .child(empty_state(
-                    row()
-                        .gap(px(8.))
-                        .child(loading_spinner())
-                        .child("Analyzing review intent…"),
-                ))
+                .child(empty_state(loading_spinner()))
                 .into_any_element();
         }
 
@@ -875,144 +726,57 @@ impl Sift {
 
         let attached = attached_provider(&self.providers).is_some();
 
-        let coverage = &intent.coverage;
-        let ratio = intent.coverage_ratio();
-        let pct = (ratio * 100.0).round() as usize;
-        let badge_color = if intent.source == "agent" {
-            p.purple
-        } else {
-            p.muted
-        };
-
-        let mut content = column()
-            .w_full()
-            .max_w(px(960.))
-            .mx_auto()
-            .p(px(16.))
-            .gap(px(12.))
-            .child(
-                column()
-                    .id("intent-summary-card")
-                    .debug_selector(|| "intent-summary-card".into())
-                    .p(px(14.))
-                    .gap(px(8.))
-                    .rounded(px(CONTROL_RADIUS + 2.))
-                    .bg(rgb(p.panel))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .child(
-                        row()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(
-                                row()
-                                    .gap(px(6.))
-                                    .child(
-                                        Icon::new(IconName::Sparkles)
-                                            .size(px(14.))
-                                            .text_color(rgb(p.purple)),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(13.))
-                                            .text_color(rgb(p.text))
-                                            .child("Intent overview"),
-                                    )
-                                    .child(badge_pill(intent.source_badge(), badge_color)),
-                            )
-                            .child(
-                                row()
-                                    .gap(px(6.))
-                                    .when(self.intent_state.loading, |d| d.child(loading_spinner()))
-                                    .child(
-                                        pill_button(
-                                            "intent-refresh",
-                                            "Re-run AI",
-                                            Some(IconName::RefreshCw),
-                                        )
-                                        .disabled(!attached || self.intent_state.loading)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.load_review_intent("agent", true, window, cx);
-                                        })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .text_color(rgb(p.text))
-                            .child(intent.summary.clone()),
-                    )
-                    .when_some(intent.note.clone(), |d, note| {
-                        d.child(
-                            div()
-                                .text_size(px(11.))
-                                .line_height(px(15.))
-                                .text_color(rgb(p.muted))
-                                .child(note),
-                        )
-                    })
-                    .child(
-                        column()
-                            .pt(px(4.))
-                            .gap(px(4.))
-                            .child(
-                                row()
-                                    .justify_between()
+        let mut content = column().w_full().child(
+            file_header_row()
+                .id("intent-summary-card")
+                .debug_selector(|| "intent-summary-card".into())
+                .px(px(12.))
+                .justify_between()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(if intent.summary.is_empty() {
+                            p.muted
+                        } else {
+                            p.text
+                        }))
+                        .child(if intent.summary.is_empty() {
+                            intent.source_badge()
+                        } else {
+                            intent.summary.clone()
+                        }),
+                )
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(UI_SPACING))
+                        .when(!intent.summary.is_empty(), |d| {
+                            d.child(
+                                div()
                                     .text_size(px(11.))
                                     .text_color(rgb(p.muted))
-                                    .child(format!(
-                                        "Showing {} / {} changed lines ({pct}%) across {} / {} files",
-                                        coverage.shown_lines,
-                                        coverage.total_lines,
-                                        coverage.shown_files,
-                                        coverage.total_files,
-                                    ))
-                                    .child(format!(
-                                        "{} folded ({} lines)",
-                                        coverage.mechanical_files, coverage.mechanical_lines
-                                    )),
+                                    .child(intent.source_badge()),
                             )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(4.))
-                                    .rounded_full()
-                                    .bg(rgb(p.surface))
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(ratio))
-                                            .rounded_full()
-                                            .bg(rgb(p.blue)),
-                                    ),
-                            ),
-                    ),
-            );
+                        })
+                        .when(self.intent_state.loading, |d| d.child(loading_spinner()))
+                        .child(
+                            icon_pill_button("intent-refresh", "Re-run with agent", IconName::RefreshCw)
+                                .disabled(!attached || self.intent_state.loading)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.load_review_intent("agent", true, window, cx);
+                                })),
+                        ),
+                ),
+        );
 
         if !intent.outside_intent.is_empty() {
-            content = content.child(self.render_outside_intent_card(&intent.outside_intent, cx));
+            content = content.child(self.render_outside_intent_section(&intent.outside_intent, cx));
         }
 
-        if intent.chapters.is_empty() {
-            content = content.child(
-                div()
-                    .p(px(16.))
-                    .rounded(px(CONTROL_RADIUS + 2.))
-                    .bg(rgb(p.panel))
-                    .border_1()
-                    .border_color(rgb(p.border))
-                    .text_size(px(12.))
-                    .text_color(rgb(p.muted))
-                    .child("No intent chapters were generated for this comparison."),
-            );
-        } else {
-            for (index, chapter) in intent.chapters.iter().enumerate() {
-                content = content.child(self.render_intent_chapter(index, chapter, cx));
-            }
+        for chapter in &intent.chapters {
+            content = content.child(self.render_intent_chapter(chapter, cx));
         }
 
         if !intent.mechanical.is_empty() {

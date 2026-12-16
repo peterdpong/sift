@@ -442,9 +442,7 @@ export function buildHeuristicIntent(
       id: `slice-${file.path}-${sliced.startLine}`,
       path: file.path,
       tier: isTest ? 'test' : target.length < 4 ? 'core' : 'supporting',
-      rationale: isTest
-        ? `Verifies behavior changes (+${file.added}/-${file.removed})`
-        : `Primary changes in ${file.path} (+${file.added}/-${file.removed})`,
+      rationale: '',
       startLine: sliced.startLine,
       endLine: sliced.endLine,
       added: sliced.added,
@@ -457,27 +455,21 @@ export function buildHeuristicIntent(
   if (coreSlices.length > 0) {
     chapters.push({
       id: 'chapter-core',
-      title: review.pullRequest?.title || 'Primary implementation changes',
-      summary: `Highlights the main source hunks across ${coreSlices.length} file${coreSlices.length === 1 ? '' : 's'}.`,
+      title: review.pullRequest?.title || 'Changes',
+      summary: '',
       slices: coreSlices,
     });
   }
   if (testSlices.length > 0) {
     chapters.push({
       id: 'chapter-tests',
-      title: 'Verification & test coverage',
-      summary: `Test updates across ${testSlices.length} file${testSlices.length === 1 ? '' : 's'}.`,
+      title: 'Tests',
+      summary: '',
       slices: testSlices,
     });
   }
 
-  const totalChanged = review.files.reduce(
-    (sum, file) => sum + file.added + file.removed,
-    0,
-  );
-  const summary = review.pullRequest?.title
-    ? `${review.pullRequest.title} (${review.files.length} files, ${totalChanged} changed lines).`
-    : `${review.files.length} changed files (${totalChanged} lines) grouped by primary hunks and mechanical fallout.`;
+  const summary = review.pullRequest?.title ?? '';
 
   return {
     version: 1,

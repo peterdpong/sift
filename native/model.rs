@@ -362,19 +362,11 @@ impl ReviewIntent {
     pub fn source_badge(&self) -> String {
         if self.source == "agent" {
             match self.provider_label.as_deref() {
-                Some(label) if !label.is_empty() => format!("AI · {label}"),
+                Some(label) if !label.is_empty() => label.to_owned(),
                 _ => "AI".into(),
             }
         } else {
             "Structural".into()
-        }
-    }
-
-    pub fn coverage_ratio(&self) -> f32 {
-        if self.coverage.total_lines == 0 {
-            1.0
-        } else {
-            (self.coverage.shown_lines as f32 / self.coverage.total_lines as f32).clamp(0.0, 1.0)
         }
     }
 }

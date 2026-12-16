@@ -431,7 +431,7 @@ impl Sift {
                     }),
             )
             .child(
-                pill_button("intent-view-toggle", "Intent", Some(IconName::Sparkles))
+                pill_button("intent-view-toggle", "Intent", None)
                     .debug_selector(|| "intent-view-toggle".into())
                     .selected(intent_active)
                     .aria_toggled(if intent_active {
