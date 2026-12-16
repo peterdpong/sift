@@ -398,6 +398,7 @@ impl Sift {
         let split = self.diff.read(cx).is_split(cx);
         let wrap = self.diff.read(cx).wraps_lines();
         let single_file = self.diff.read(cx).is_single_file();
+        let arch_active = self.view_mode == ReviewViewMode::Architecture;
 
         row()
             .id("diff-view-header")
@@ -434,6 +435,20 @@ impl Sift {
                     }),
             )
             .child(self.depth_slider(window, cx))
+            .child(
+                pill_button("architecture-view-toggle", "Diagram", None)
+                    .debug_selector(|| "architecture-view-toggle".into())
+                    .selected(arch_active)
+                    .aria_toggled(if arch_active {
+                        accesskit::Toggled::True
+                    } else {
+                        accesskit::Toggled::False
+                    })
+                    .when(arch_active, selected_surface)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_architecture_view(window, cx);
+                    })),
+            )
             .child(
                 icon_pill_button(
                     "file-view-mode",

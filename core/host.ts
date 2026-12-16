@@ -19,8 +19,10 @@ import { ReviewCache } from './review-cache';
 import { workingTrees, type WorkingTreeState } from './git/worktree';
 import { providers as listProviders } from './agents';
 import { generateReviewIntent } from './intent';
+import { generateReviewArchitecture } from './architecture';
 import type { AnalysisMode } from './review-analysis';
 import type {
+  ArchitectureDiagram,
   Checkout,
   CommitPage,
   FilePatch,
@@ -69,6 +71,12 @@ type HostParams = {
     refresh?: boolean;
     provider?: Provider;
   };
+  reviewArchitecture: {
+    review: ReviewRequest;
+    mode?: AnalysisMode;
+    refresh?: boolean;
+    provider?: Provider;
+  };
 };
 
 type HostResults = {
@@ -100,6 +108,7 @@ type HostResults = {
   pullRequestAction: PullRequest;
   providers: ProviderInfo[];
   reviewIntent: ReviewIntent | null;
+  reviewArchitecture: ArchitectureDiagram | null;
 };
 
 type HostMethod = keyof HostParams;
@@ -123,6 +132,7 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'mergeMethods',
   'pullRequestAction',
   'reviewIntent',
+  'reviewArchitecture',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -295,6 +305,16 @@ export class HostService {
         const review = await inspect(p.review);
         const patches = await reviewPatches(review);
         result = await generateReviewIntent(review, patches, {
+          mode: p.mode,
+          refresh: p.refresh,
+          provider: p.provider,
+        });
+        break;
+      }
+      case 'reviewArchitecture': {
+        const review = await inspect(p.review);
+        const patches = await reviewPatches(review);
+        result = await generateReviewArchitecture(review, patches, {
           mode: p.mode,
           refresh: p.refresh,
           provider: p.provider,

@@ -371,6 +371,76 @@ impl ReviewIntent {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureLayer {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureNode {
+    pub id: String,
+    pub label: String,
+    pub layer: String,
+    pub kind: String,
+    pub summary: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub added: usize,
+    #[serde(default)]
+    pub removed: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureEdge {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub label: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchitectureDiagram {
+    pub version: u32,
+    pub digest: String,
+    pub generated_at: String,
+    pub source: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub provider_label: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub layers: Vec<ArchitectureLayer>,
+    #[serde(default)]
+    pub nodes: Vec<ArchitectureNode>,
+    #[serde(default)]
+    pub edges: Vec<ArchitectureEdge>,
+}
+
+impl ArchitectureDiagram {
+    pub fn source_badge(&self) -> String {
+        if self.source == "agent" {
+            match self.provider_label.as_deref() {
+                Some(label) if !label.is_empty() => label.to_owned(),
+                _ => "AI".into(),
+            }
+        } else {
+            "Structural".into()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -315,6 +315,18 @@ impl Sift {
             )
             .item(
                 item(
+                    if self.view_mode == ReviewViewMode::Architecture {
+                        "Close architecture diagram"
+                    } else {
+                        "Architecture changes diagram"
+                    },
+                    IconName::Network,
+                    Box::new(ToggleArchitectureView),
+                )
+                .disabled(!reviewing),
+            )
+            .item(
+                item(
                     if split {
                         "Switch to unified diff"
                     } else {

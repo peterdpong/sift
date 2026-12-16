@@ -331,7 +331,12 @@ impl Render for Sift {
             path: self.file.clone(), loading: self.loading || self.patch_loading, files,
         }, cx));
 
-        let main_pane: AnyElement = self.depth_transition_pane(window, cx);
+        let main_pane: AnyElement = match self.view_mode {
+            ReviewViewMode::Architecture => self.architecture_view(cx),
+            ReviewViewMode::FullDiff | ReviewViewMode::Intent => {
+                self.depth_transition_pane(window, cx)
+            }
+        };
 
         let content =
             if self.review.is_some() {
@@ -430,6 +435,9 @@ impl Render for Sift {
             }))
             .on_action(cx.listener(|this, _: &ToggleIntentView, window, cx| {
                 this.toggle_intent_view(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleArchitectureView, window, cx| {
+                this.toggle_architecture_view(window, cx);
             }))
             .on_action(cx.listener(|this, _: &DepthOverview, window, cx| {
                 this.set_review_depth(ReviewDepth::Overview, window, cx);
@@ -614,6 +622,8 @@ mod tests {
             review_depth: super::ReviewDepth::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
+            architecture_state: Default::default(),
+            architecture_epoch: 0,
             providers: Vec::new(),
             providers_loaded: false,
             providers_loading: false,
@@ -1800,6 +1810,125 @@ mod tests {
             cx.update(|_, cx| view.read(cx).review_depth),
             super::ReviewDepth::FullDiff
         );
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).file.clone()),
+            Some("file00000.rs".into())
+        );
+    }
+
+    #[gpui::test]
+    fn architecture_view_prompts_before_agent_and_renders_interactive_diagram(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::{
+            ArchitectureDiagram, ArchitectureEdge, ArchitectureLayer, ArchitectureNode,
+            ProviderInfo,
+        };
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            crate::app::bind_shortcuts(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.providers_loaded = true;
+            app.providers = vec![ProviderInfo {
+                id: "codex".into(),
+                label: "Codex".into(),
+                transport: "stdio".into(),
+                install_hint: "Install Codex".into(),
+                available: true,
+            }];
+            app.architecture_state.cache_checked = true;
+            app
+        });
+
+        draw(cx);
+        // Opening Diagram with no cached graph shows the explicit pre-run confirmation prompt.
+        let toggle = cx
+            .debug_bounds("architecture-view-toggle")
+            .expect("diagram toggle");
+        cx.simulate_click(toggle.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("architecture-prompt").is_some());
+        assert!(cx.debug_bounds("architecture-run-agent").is_some());
+        assert!(cx.debug_bounds("architecture-run-heuristic").is_some());
+
+        // Hydrating a diagram renders the layered canvas and interactive nodes.
+        cx.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                app.architecture_state.diagram = Some(ArchitectureDiagram {
+                    version: 1,
+                    digest: "d1".into(),
+                    generated_at: "2026-12-13T00:00:00Z".into(),
+                    source: "agent".into(),
+                    provider: Some("codex".into()),
+                    provider_label: Some("Codex".into()),
+                    note: None,
+                    title: "Architecture Shift".into(),
+                    summary: "Adds intent and diagram RPCs.".into(),
+                    layers: vec![
+                        ArchitectureLayer {
+                            id: "ui".into(),
+                            label: "UI".into(),
+                        },
+                        ArchitectureLayer {
+                            id: "host".into(),
+                            label: "Host".into(),
+                        },
+                    ],
+                    nodes: vec![
+                        ArchitectureNode {
+                            id: "ui-node".into(),
+                            label: "Diagram View".into(),
+                            layer: "ui".into(),
+                            kind: "added".into(),
+                            summary: "Renders interactive architecture graph.".into(),
+                            files: vec!["file00000.rs".into()],
+                            added: 20,
+                            removed: 0,
+                        },
+                        ArchitectureNode {
+                            id: "host-node".into(),
+                            label: "Host RPC".into(),
+                            layer: "host".into(),
+                            kind: "modified".into(),
+                            summary: "Exposes reviewArchitecture.".into(),
+                            files: vec!["file00001.rs".into()],
+                            added: 10,
+                            removed: 2,
+                        },
+                    ],
+                    edges: vec![ArchitectureEdge {
+                        id: "e1".into(),
+                        from: "ui-node".into(),
+                        to: "host-node".into(),
+                        label: "reviewArchitecture".into(),
+                        kind: "added".into(),
+                    }],
+                });
+                cx.notify();
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("architecture-view").is_some());
+        assert!(cx.debug_bounds("architecture-canvas").is_some());
+
+        // Clicking a node opens the right-hand inspector with clickable files.
+        let node_bounds = cx.debug_bounds("arch-node-ui-node").expect("ui node");
+        cx.simulate_click(node_bounds.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("architecture-inspector").is_some());
+
+        // Clicking the file inside the inspector jumps straight to Full Diff on that file.
+        let file_row = cx
+            .debug_bounds("arch-inspector-file-file00000.rs")
+            .expect("inspector file row");
+        cx.simulate_click(file_row.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("architecture-view").is_none());
         assert_eq!(
             cx.update(|_, cx| view.read(cx).file.clone()),
             Some("file00000.rs".into())
