@@ -118,6 +118,11 @@ impl FileList {
         (self.tree.added, self.tree.removed)
     }
 
+    #[cfg(test)]
+    pub(super) fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
     pub(super) fn file_counts(&self, path: &str) -> Option<(usize, usize)> {
         self.tree.file(path).map(|file| (file.added, file.removed))
     }

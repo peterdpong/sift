@@ -315,8 +315,12 @@ impl Sift {
 
 impl Render for Sift {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected_file = self
+            .file
+            .as_deref()
+            .filter(|path| !self.diff_state(cx).read(cx).is_file_collapsed(path));
         self.file_list.update(cx, |list, cx| {
-            list.sync_status(self.file.as_deref(), &self.state.viewed, self.loading, cx)
+            list.sync_status(selected_file, &self.state.viewed, self.loading, cx)
         });
 
         let files = self.review.iter().flat_map(|review| &review.files).map(|file| {
@@ -1580,5 +1584,102 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
         assert!(cx.debug_bounds("pr-merge-squash").is_some());
+    }
+
+    #[gpui::test]
+    fn file_tree_highlight_excludes_collapsed_files(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let patch = concat!(
+            "diff --git a/first.rs b/first.rs\n--- a/first.rs\n+++ b/first.rs\n@@ -1 +1 @@\n-a\n+b\n",
+            "diff --git a/second.rs b/second.rs\n--- a/second.rs\n+++ b/second.rs\n@@ -1 +1 @@\n-c\n+d\n",
+        );
+        let diff_files = crate::diff::DiffFile::parse(patch).unwrap();
+        let review_files = ["first.rs", "second.rs"]
+            .into_iter()
+            .map(|path| File {
+                path: path.into(),
+                status: "M".into(),
+                added: 1,
+                removed: 1,
+            })
+            .collect::<Vec<_>>();
+
+        let data_dir =
+            std::env::temp_dir().join(format!("sift-collapsed-focus-{}", std::process::id()));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = Sift {
+                data_dir: data_dir.clone(),
+                ..fixture(window, cx)
+            };
+            app.review = Some(Review {
+                files: review_files.clone(),
+                ..Default::default()
+            });
+            app.file_list
+                .update(cx, |list, cx| list.set_review("/repo", &review_files, window, cx));
+            app.file = Some("first.rs".into());
+            app.diff
+                .update(cx, |diff, cx| diff.set_files(diff_files, cx));
+            app
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert_eq!(app.file.as_deref(), Some("first.rs"));
+            assert_eq!(app.file_list.read(cx).selected(), Some("first.rs"));
+        });
+
+        cx.update(|_, cx| {
+            view.read(cx)
+                .diff_state(cx)
+                .update(cx, |diff, cx| diff.set_file_collapsed("first.rs", true, cx));
+        });
+        draw(cx);
+        draw(cx);
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert_eq!(app.file.as_deref(), Some("second.rs"));
+            assert_eq!(app.file_list.read(cx).selected(), Some("second.rs"));
+        });
+
+        cx.update(|_, cx| {
+            view.read(cx)
+                .diff_state(cx)
+                .update(cx, |diff, cx| diff.set_file_collapsed("second.rs", true, cx));
+        });
+        draw(cx);
+        draw(cx);
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert_eq!(app.file, None);
+            assert_eq!(app.file_list.read(cx).selected(), None);
+        });
+        assert!(
+            cx.debug_bounds("empty-state").is_none(),
+            "collapsing every file keeps the collapsed headers instead of showing No changes"
+        );
+        assert!(cx.debug_bounds("diff-heading-first.rs").is_some());
+        assert!(cx.debug_bounds("diff-heading-second.rs").is_some());
+
+        // Clicking a collapsed file in the tree expands and highlights it again.
+        let first_row = cx.update(|window, _| window.find_by_label("first.rs").bounds());
+        cx.simulate_click(first_row.center(), Default::default());
+        draw(cx);
+        draw(cx);
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(!app.diff_state(cx).read(cx).is_file_collapsed("first.rs"));
+            assert_eq!(app.file.as_deref(), Some("first.rs"));
+            assert_eq!(app.file_list.read(cx).selected(), Some("first.rs"));
+        });
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

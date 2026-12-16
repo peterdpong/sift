@@ -77,8 +77,9 @@ pub(crate) enum FoldExpansion {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum DiffEvent {
-    /// The user scrolled the top of the viewport into a file.
-    VisibleFileChanged(SharedString),
+    /// The user scrolled the top of the viewport into an expanded file,
+    /// or no expanded file is visible in the viewport.
+    VisibleFileChanged(Option<SharedString>),
     /// A pointer gesture began selecting source lines from a line number.
     SelectionStarted(DiffLineRange),
     /// A pointer, gutter or keyboard operation changed the selected source lines.
@@ -635,6 +636,7 @@ impl DiffState {
         self.selection_anchor = None;
         self.selection_cursor = None;
         self.selecting = false;
+        self.visible_file = None;
         self.geometry.borrow_mut().clear();
         self.rebuild(true);
         self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
@@ -840,7 +842,7 @@ impl DiffState {
         let path = self.visible_file().cloned();
         if path != self.visible_file {
             self.visible_file = path.clone();
-            if let Some(path) = path { cx.emit(DiffEvent::VisibleFileChanged(path)); }
+            cx.emit(DiffEvent::VisibleFileChanged(path));
         }
     }
 
@@ -848,10 +850,26 @@ impl DiffState {
         self.header_rows.get(file).copied()
     }
 
-    /// The file containing the first visible row.
+    /// The first expanded file visible in the viewport.
     pub fn visible_file(&self) -> Option<&SharedString> {
-        let row = self.rows.get(self.list.logical_scroll_top().item_ix)?;
-        self.files.get(row.file()).map(DiffFile::path)
+        let top = self.list.logical_scroll_top().item_ix;
+        let viewport = self.list.viewport_bounds();
+        let bounded = viewport.size.height > px(0.) && self.list.bounds_for_item(top).is_some();
+        for (ix, row) in self.rows.iter().enumerate().skip(top) {
+            if bounded {
+                let Some(bounds) = self.list.bounds_for_item(ix) else {
+                    break;
+                };
+                if bounds.top() >= viewport.bottom() {
+                    break;
+                }
+            }
+            let file = self.files.get(row.file())?;
+            if !self.collapsed.contains(file.path()) {
+                return Some(file.path());
+            }
+        }
+        None
     }
 
     /// Scrolls to the header of the file at `path`, a [`DiffFile::path`].
