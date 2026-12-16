@@ -1,5 +1,5 @@
 use super::controls::*;
-use super::popover::popover_surface;
+use super::popover::{PopoverMotion, popover_surface};
 use super::*;
 use crate::theme::*;
 use crate::workspace_state::TabKind;
@@ -95,11 +95,21 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn command_palette(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self
-            .command_palette
-            .as_ref()
-            .filter(|_| self.command_palette_open)?;
+    pub(super) fn command_palette(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let motion = PopoverMotion::new(
+            "command-palette-motion",
+            self.command_palette_open,
+            window,
+            cx,
+        );
+        if !motion.visible() {
+            return None;
+        }
+        let state = self.command_palette.as_ref()?;
 
         let mut targets = Vec::new();
         let mut command = Command::new(state);
@@ -189,6 +199,28 @@ impl Sift {
                 });
             });
 
+        let surface = popover_surface()
+            .id("command-palette")
+            .debug_selector(|| "command-palette".into())
+            .w(px(PALETTE_WIDTH))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(command.bordered(false));
+
+        if !self.command_palette_open {
+            return Some(
+                div()
+                    .id("command-palette-closing")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(px(PALETTE_TOP))
+                    .child(motion.apply_exiting(surface))
+                    .into_any_element(),
+            );
+        }
+
         Some(
             div()
                 .id("command-palette-backdrop")
@@ -203,15 +235,7 @@ impl Sift {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_command_palette(window, cx)),
                 )
-                .child(
-                    popover_surface()
-                        .id("command-palette")
-                        .debug_selector(|| "command-palette".into())
-                        .w(px(PALETTE_WIDTH))
-                        .overflow_hidden()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(command.bordered(false)),
-                )
+                .child(motion.apply(surface))
                 .into_any_element(),
         )
     }

@@ -1,6 +1,5 @@
 use super::controls::row;
 use super::controls::{HEADER_PILL_HEIGHT, HEADER_PILL_LINE_HEIGHT, HEADER_PILL_PADDING};
-use super::popover::POPOVER_RADIUS;
 use crate::theme::*;
 use gpui_kit::base::{
     ElementExt as _, Placement, Root, RootPlugin, TooltipOverlay, TooltipRequest,

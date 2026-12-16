@@ -59,6 +59,7 @@ impl Sift {
     ) -> AnyElement {
         let id = format!("add-{repo}");
         let anchored = |form: &&BranchForm| form.anchor.as_deref() == Some(id.as_str());
+        let requested = self.branch_popover.form.as_ref().filter(anchored).is_some();
         let open = self
             .branch_popover
             .form
@@ -98,6 +99,8 @@ impl Sift {
                     format!("Open a branch or PR in {project_name}"),
                     IconName::Plus,
                 )
+                .selected(requested)
+                .aria_expanded(open.is_some())
                 .debug_selector({
                     let id = id.clone();
                     move || id.clone()
@@ -119,6 +122,11 @@ impl Sift {
                 .workspace
                 .active_tab()
                 .is_some_and(|tab| tab.request.repo == repo);
+            let branch_popover_open = self
+                .branch_popover
+                .form
+                .as_ref()
+                .is_some_and(|form| form.request.repo == repo);
             let collapsed = project.collapsed;
 
             let mut group = column().gap(px(2.)).child(
@@ -148,8 +156,9 @@ impl Sift {
                     )
                     .child(
                         icon_actions()
-                            .invisible()
-                            .group_hover(hover_group, |d| d.visible())
+                            .when(!branch_popover_open, |d| {
+                                d.invisible().group_hover(hover_group, |d| d.visible())
+                            })
                             .child(
                                 icon_button(
                                     SharedString::from(format!("remove-{repo}")),
@@ -520,7 +529,7 @@ impl Render for Sift {
                         ),
                 )
             })
-            .children(self.command_palette(cx))
+            .children(self.command_palette(window, cx))
     }
 }
 
@@ -719,8 +728,16 @@ mod tests {
 
         cx.simulate_keystrokes("cmd-k");
         assert!(open(cx));
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
         cx.simulate_click(gpui_kit::point(px(5.), px(5.)), Default::default());
-        assert!(!open(cx), "clicking outside closes it");
+        draw(cx);
+        assert!(
+            cx.debug_bounds("command-palette").is_some(),
+            "keep the palette mounted while it fades out"
+        );
+        cx.executor().advance_clock(MOTION_DURATION);
+        assert!(!open(cx), "clicking outside closes it after the fade");
     }
 
     #[gpui::test]
@@ -816,6 +833,11 @@ mod tests {
         let popover = cx.debug_bounds("review-popover").unwrap();
         assert!(popover.top() >= plus.bottom());
         assert!(cx.update(|window, cx| view.read(cx).branch_popover.focus.is_focused(window)));
+
+        // Moving onto the popover keeps its anchor trigger visible and clickable.
+        cx.simulate_mouse_move(popover.center(), None, Default::default());
+        draw(cx);
+        assert_eq!(cx.debug_bounds("add-/repo"), Some(plus));
 
         cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
         draw(cx);
@@ -1156,7 +1178,7 @@ mod tests {
         let title = cx.debug_bounds("pr-card-title").unwrap();
         let meta = cx.debug_bounds("pr-card-meta").unwrap();
         let description = cx.debug_bounds("pr-card-description").unwrap();
-        let line = px(crate::app::header::PR_CARD_LINE_HEIGHT);
+        let line = px(crate::app::controls::HEADER_PILL_LINE_HEIGHT);
         let gap = px(crate::app::header::PR_CARD_GAP);
         assert_eq!((title.size.height, meta.size.height), (line, line));
         assert_eq!(meta.top() - title.bottom(), gap, "title to meta");
@@ -1381,8 +1403,24 @@ mod tests {
         cx.executor().advance_clock(MOTION_DURATION);
         draw(cx);
         let menu = cx.debug_bounds("commit-menu").unwrap();
+        let all_commits = cx.debug_bounds("all-commits").unwrap();
         assert_eq!(menu.left(), pill.left(), "align the menu with its pill");
         assert!(menu.top() >= pill.bottom());
+        assert_eq!(
+            all_commits.size.height,
+            px(super::HEADER_PILL_HEIGHT),
+            "single-line dropdown rows match pill button height"
+        );
+        assert_eq!(
+            all_commits.left() - menu.left(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            "inset menu items by the dropdown padding plus border"
+        );
+        assert_eq!(
+            menu.right() - all_commits.right(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            "inset menu items symmetrically on the right"
+        );
 
         // Clicking the pill again closes it rather than reopening.
         cx.simulate_click(pill.center(), Default::default());
@@ -1564,8 +1602,25 @@ mod tests {
         let pill = cx.debug_bounds("pr-status-pill").expect("status pill");
         cx.simulate_click(pill.center(), Default::default());
         draw(cx);
-        assert!(cx.debug_bounds("pr-actions-menu").is_some());
-        assert!(cx.debug_bounds("pr-draft-toggle").is_some());
+        let menu = cx.debug_bounds("pr-actions-menu").expect("pr actions menu");
+        let draft = cx
+            .debug_bounds("pr-draft-toggle")
+            .expect("pr draft toggle");
+        assert_eq!(
+            draft.size.height,
+            px(super::HEADER_PILL_HEIGHT),
+            "PR menu rows match pill button height"
+        );
+        assert_eq!(
+            draft.left() - menu.left(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            "inset PR menu rows by the dropdown padding plus border"
+        );
+        assert_eq!(
+            menu.right() - draft.right(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            "inset PR menu rows symmetrically on the right"
+        );
 
         cx.update(|_, cx| {
             view.update(cx, |app, cx| {

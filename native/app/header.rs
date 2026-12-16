@@ -17,7 +17,6 @@ use gpui_kit::{
 const COLLAPSED_HEADER_WIDTH: f32 = 112.;
 // Match the spacing between header pills.
 pub(super) const PR_DESCRIPTION_GAP: f32 = UI_SPACING;
-pub(super) const PR_CARD_LINE_HEIGHT: f32 = 16.;
 pub(super) const PR_CARD_GAP: f32 = 2.;
 const PR_CARD_PADDING_Y: f32 = 8.;
 pub(super) const PR_CARD_LINK_INSET: f32 = 4.;
@@ -105,8 +104,6 @@ impl RenderOnce for PrDescription {
                     .px(px(HEADER_PILL_PADDING))
                     .py(px(PR_CARD_PADDING_Y))
                     .gap(px(PR_CARD_GAP))
-                    .text_size(px(12.))
-                    .line_height(px(PR_CARD_LINE_HEIGHT))
                     .whitespace_normal()
                     .on_hover(window.listener_for(&state, |state, hovered, window, cx| {
                         state.content_hovered = *hovered;

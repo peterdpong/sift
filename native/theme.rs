@@ -1,5 +1,5 @@
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, rgb, rgba};
+use gpui_kit::{App, px, rgb, rgba};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Shared outer inset and gap for app controls.
@@ -7,7 +7,8 @@ pub const UI_SPACING: f32 = 5.5;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const CONTROL_RADIUS: f32 = 6.;
 pub const CONTROL_PADDING: f32 = 10.;
-pub const CHOICE_ROW_HEIGHT: f32 = 40.;
+pub const CHOICE_ROW_HEIGHT: f32 = 36.;
+pub const POPOVER_RADIUS: f32 = 8.;
 pub const POPOVER_PADDING: f32 = UI_SPACING * 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,8 @@ pub fn apply(light: bool, cx: &mut App) {
     );
     // Update the shared component and Base tokens together with the app palette.
     Theme::update(cx, |theme| {
+        theme.radius = px(CONTROL_RADIUS);
+        theme.radius_lg = px(POPOVER_RADIUS);
         theme.background = rgb(p.bg).into();
         theme.foreground = rgb(p.text).into();
         theme.border = rgb(p.border).into();

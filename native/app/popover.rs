@@ -1,11 +1,16 @@
 use super::controls::*;
 use crate::theme::*;
+use gpui_kit::assets::IconName;
 use gpui_kit::base::{Popover, Popup, motion};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-pub(super) const POPOVER_RADIUS: f32 = 8.;
 const POPOVER_RISE: f32 = 6.;
+pub(super) const POPOVER_ITEM_GAP: f32 = 2.;
+pub(super) const DROPDOWN_PADDING: f32 = 4.;
+pub(super) const DROPDOWN_ITEM_RADIUS: f32 = CONTROL_RADIUS - 2.;
+pub(super) const DROPDOWN_ITEM_PADDING: f32 = 6.;
 
 pub(super) fn popover_surface() -> Div {
     column()
@@ -13,7 +18,100 @@ pub(super) fn popover_surface() -> Div {
         .border_1()
         .border_color(rgb(palette().control_border))
         .rounded(px(POPOVER_RADIUS))
+        .overflow_hidden()
+        .text_size(px(12.))
+        .line_height(px(HEADER_PILL_LINE_HEIGHT))
+        .text_color(rgb(palette().text))
         .shadow_lg()
+}
+
+pub(super) fn dropdown_surface() -> Div {
+    popover_surface().rounded(px(CONTROL_RADIUS))
+}
+
+pub(super) fn popover_header() -> Div {
+    row()
+        .h(px(HEADER_HEIGHT))
+        .flex_shrink_0()
+        .pl(px(POPOVER_PADDING))
+        .pr(px(UI_SPACING))
+        .border_b_1()
+        .border_color(rgb(palette().border))
+}
+
+pub(super) fn popover_footer() -> Div {
+    div()
+        .px(px(POPOVER_PADDING))
+        .py(px(UI_SPACING))
+        .flex_shrink_0()
+        .border_t_1()
+        .border_color(rgb(palette().border))
+}
+
+pub(super) fn popover_divider() -> Div {
+    div()
+        .h(px(1.))
+        .w_full()
+        .flex_shrink_0()
+        .bg(rgb(palette().border))
+}
+
+pub(super) fn popover_menu_section() -> Div {
+    column().p(px(DROPDOWN_PADDING)).gap(px(POPOVER_ITEM_GAP))
+}
+
+pub(super) fn popover_section_heading(label: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(11.))
+        .line_height(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(palette().muted))
+        .child(label.into())
+}
+
+pub(super) fn popover_status(message: impl Into<SharedString>) -> Div {
+    div()
+        .px(px(DROPDOWN_ITEM_PADDING + 1.))
+        .py(px(3.))
+        .text_color(rgb(palette().muted))
+        .child(message.into())
+}
+
+pub(super) fn menu_check_slot(selected: bool) -> Div {
+    div()
+        .size(px(PILL_ICON_SIZE))
+        .flex_shrink_0()
+        .when(selected, |d| {
+            d.child(
+                Icon::new(IconName::Check)
+                    .size(px(PILL_ICON_SIZE))
+                    .text_color(rgb(palette().text)),
+            )
+        })
+}
+
+pub(super) fn choice_item_body(
+    title: impl Into<SharedString>,
+    subtitle: impl IntoElement,
+) -> Div {
+    column()
+        .flex_1()
+        .min_w_0()
+        .gap_0()
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .line_height(px(HEADER_PILL_LINE_HEIGHT))
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(rgb(palette().muted))
+                .child(subtitle),
+        )
 }
 
 #[derive(Clone, Copy)]

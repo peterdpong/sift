@@ -2,16 +2,12 @@ use super::controls::*;
 use super::popover::*;
 use super::*;
 use crate::theme::*;
-use gpui_kit::{
-    assets::IconName,
-    base::{Button as BaseButton, Popover},
-    component::Icon,
-};
+use gpui_kit::base::Popover;
 
-const MENU_WIDTH: f32 = 420.;
+const MENU_WIDTH: f32 = 360.;
 const MAX_PILL_WIDTH: f32 = 280.;
 const MENU_VISIBLE_ROWS: usize = 8;
-const MENU_ROW_HEIGHT: f32 = CHOICE_ROW_HEIGHT + 2.;
+const MENU_ROW_HEIGHT: f32 = CHOICE_ROW_HEIGHT + POPOVER_ITEM_GAP;
 
 #[derive(Default)]
 pub(super) struct CommitPicker {
@@ -231,16 +227,6 @@ impl Sift {
     }
 }
 
-fn commit_selection_mark(selected: bool) -> Div {
-    div().size(px(14.)).flex_shrink_0().when(selected, |d| {
-        d.child(
-            Icon::new(IconName::Check)
-                .size(px(14.))
-                .text_color(rgb(palette().text)),
-        )
-    })
-}
-
 impl Sift {
     /// The header pill showing which commits are in the diff; it opens the commit dropdown.
     pub(super) fn commit_picker_pill(
@@ -265,24 +251,12 @@ impl Sift {
         let requested = self.commit_picker.open;
         let open = self.commit_picker.ready();
         let this = cx.entity().downgrade();
-        let trigger = pill_surface(BaseButton::new("commit-picker-trigger"))
+        let trigger = dropdown_pill_button("commit-picker-trigger", label.clone(), requested)
             .debug_selector(|| "commit-picker-pill".into())
             .max_w(px(MAX_PILL_WIDTH))
             .when_some(width, |d, w| d.w(w))
-            .styles(|styles| {
-                styles.selected(|d| d.bg(rgb(palette().hover)).border_color(rgb(palette().selected_border)))
-            })
-            .focus_visible(|d| d.border_color(rgb(palette().focus)))
-            .selected(requested)
             .aria_expanded(open)
-            .accessibility_label(format!("Commits: {label}"))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(PILL_ICON_SIZE))
-                    .flex_shrink_0()
-                    .text_color(rgb(palette().muted)),
-            );
+            .accessibility_label(format!("Commits: {label}"));
 
         let popover = AnimatedPopover::new("commit-picker", open, window, cx);
         let menu = popover.visible().then(|| self.commit_menu(review, cx));
@@ -312,45 +286,29 @@ impl Sift {
         let label = format!("{} {}", short_sha(&commit.sha), commit.subject);
         div()
             .h(px(MENU_ROW_HEIGHT))
-            .pb(px(2.))
+            .pb(px(POPOVER_ITEM_GAP))
             .child(
                 choice_button(("commit", index), selected)
                     .accessibility_label(label)
-                    .child(commit_selection_mark(selected))
-                    .child(
-                        column()
-                            .flex_1()
-                            .min_w_0()
+                    .child(menu_check_slot(selected))
+                    .child(choice_item_body(
+                        commit.subject.clone(),
+                        row()
+                            .gap(px(UI_SPACING))
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .child(commit.subject.clone()),
+                                    .font_family("Menlo")
+                                    .child(short_sha(&commit.sha).to_owned()),
                             )
                             .child(
-                                row()
-                                    .gap(px(UI_SPACING))
-                                    .text_size(px(11.))
-                                    .line_height(px(14.))
-                                    .text_color(rgb(palette().muted))
-                                    .child(
-                                        div()
-                                            .font_family("Menlo")
-                                            .child(short_sha(&commit.sha).to_owned()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(commit.author.clone()),
-                                    )
-                                    .child(
-                                        commit.date.get(..10).unwrap_or(&commit.date).to_owned(),
-                                    ),
-                            ),
-                    )
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(commit.author.clone()),
+                            )
+                            .child(commit.date.get(..10).unwrap_or(&commit.date).to_owned()),
+                    ))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         this.choose_commit(index, event.modifiers().shift, window, cx)
                     })),
@@ -364,84 +322,81 @@ impl Sift {
         let total = (all && review.request.mode.as_deref() != Some("working"))
             .then_some(review.commit_count)
             .filter(|count| *count > 0);
-        popover_surface()
+        dropdown_surface()
             .id("commit-menu")
             .debug_selector(|| "commit-menu".into())
             .w(px(MENU_WIDTH))
-            .p(px(UI_SPACING))
-            .gap(px(UI_SPACING))
-            .text_color(rgb(palette().text))
             .child(
-                choice_button("all-commits", all)
-                    .h(px(CONTROL_HEIGHT))
-                    .accessibility_label("All commits — full branch diff")
-                    .child(commit_selection_mark(all))
-                    .child(div().flex_1().child("All commits"))
-                    .when_some(total, |d, total| {
-                        d.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(palette().muted))
-                                .child(if total == 1 {
-                                    "1 commit".to_owned()
-                                } else {
-                                    format!("{total} commits")
-                                }),
-                        )
-                    })
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.choose_all_commits(window, cx)),
-                    ),
+                popover_menu_section().child(
+                    menu_item("all-commits", all)
+                        .debug_selector(|| "all-commits".into())
+                        .accessibility_label("All commits — full branch diff")
+                        .child(menu_check_slot(all))
+                        .child(div().flex_1().child("All commits"))
+                        .when_some(total, |d, total| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(palette().muted))
+                                    .child(if total == 1 {
+                                        "1 commit".to_owned()
+                                    } else {
+                                        format!("{total} commits")
+                                    }),
+                            )
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.choose_all_commits(window, cx)),
+                        ),
+                ),
             )
-            .child(div().h(px(1.)).flex_shrink_0().bg(rgb(palette().border)))
+            .child(popover_divider())
             .when(!picker.commits.is_empty(), |body| {
                 body.child(
-                    uniform_list(
-                        "commit-list",
-                        picker.commits.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|index| this.commit_row(index, cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&picker.scroll)
-                    .h(px(
-                        picker.commits.len().min(MENU_VISIBLE_ROWS) as f32 * MENU_ROW_HEIGHT
-                    ))
-                    .w_full(),
+                    div()
+                        .px(px(DROPDOWN_PADDING))
+                        .pt(px(DROPDOWN_PADDING))
+                        .pb(px(DROPDOWN_PADDING - POPOVER_ITEM_GAP))
+                        .child(
+                            uniform_list(
+                                "commit-list",
+                                picker.commits.len(),
+                                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                    range
+                                        .map(|index| this.commit_row(index, cx))
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(&picker.scroll)
+                            .h(px(
+                                picker.commits.len().min(MENU_VISIBLE_ROWS) as f32 * MENU_ROW_HEIGHT
+                            ))
+                            .w_full(),
+                        ),
                 )
             })
             .when(picker.loading, |body| {
-                body.child(
-                    div()
-                        .px(px(CONTROL_PADDING))
-                        .py(px(UI_SPACING))
-                        .text_size(px(12.))
-                        .text_color(rgb(palette().muted))
-                        .child("Loading commits…"),
-                )
+                body.when(!picker.commits.is_empty(), |d| d.child(popover_divider()))
+                    .child(popover_menu_section().child(popover_status("Loading commits…")))
             })
             .when(
                 !picker.loading && !picker.has_more && picker.commits.is_empty(),
                 |body| {
                     body.child(
-                        div()
-                            .px(px(CONTROL_PADDING))
-                            .py(px(UI_SPACING))
-                            .text_size(px(12.))
-                            .text_color(rgb(palette().muted))
-                            .child("No commits on this branch."),
+                        popover_menu_section().child(popover_status("No commits on this branch.")),
                     )
                 },
             )
             .when(picker.has_more && !picker.loading, |body| {
-                body.child(
-                    pill_button("older-commits", "Load older commits", None)
-                        .w_full()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.load_more_commits(window, cx)),
-                        ),
+                body.child(popover_divider()).child(
+                    popover_menu_section().child(
+                        pill_button("older-commits", "Load older commits", None)
+                            .w_full()
+                            .rounded(px(DROPDOWN_ITEM_RADIUS))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.load_more_commits(window, cx)
+                            })),
+                    ),
                 )
             })
             .into_any_element()

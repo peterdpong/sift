@@ -309,121 +309,86 @@ impl Sift {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = "Open branch or PR in";
-        let mut body = column().gap(px(POPOVER_PADDING));
         let mut footer = icon_actions().justify_end();
-        {
-            let mut choices = column().gap(px(2.));
-            for (i, branch) in form.local_branches.iter().enumerate() {
-                let branch = branch.clone();
-                let serial = form.serial;
-                choices = choices.child(
-                    choice_button(("local-branch", i), false)
-                        .disabled(self.submitting)
-                        .accessibility_label(format!("Open local branch {branch}"))
-                        .child(
-                            Icon::new(IconName::GitBranch)
-                                .size(px(14.))
-                                .flex_shrink_0()
-                                .text_color(rgb(palette().muted)),
-                        )
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_0()
-                                .line_height(px(16.))
-                                .child(div().truncate().child(branch.clone()))
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(rgb(palette().muted))
-                                        .child("Local branch"),
-                                ),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .size(px(12.))
-                                .text_color(rgb(palette().muted)),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_local_branch(&branch, serial, window, cx)
-                        })),
-                );
-            }
-            if form.branches_loading {
-                choices = choices.child(
-                    div()
-                        .px(px(CONTROL_PADDING))
-                        .py(px(UI_SPACING))
-                        .text_color(rgb(palette().muted))
-                        .child("Loading local branches…"),
-                );
-            } else if let Some(error) = &form.branches_error {
-                choices = choices.child(
-                    div()
-                        .px(px(CONTROL_PADDING))
-                        .py(px(UI_SPACING))
-                        .text_color(rgb(palette().danger))
-                        .child(error.clone()),
-                );
-            } else if form.local_branches.is_empty() {
-                choices = choices.child(
-                    div()
-                        .px(px(CONTROL_PADDING))
-                        .py(px(UI_SPACING))
-                        .text_color(rgb(palette().muted))
-                        .child("No local branches yet."),
-                );
-            }
-            body = body
-                .child(
-                    column()
-                        .gap(px(UI_SPACING))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Branches"),
-                        )
-                        .child(
-                            div()
-                                .id("branch-options")
-                                .max_h(px(220.))
-                                .overflow_y_scroll()
-                                .child(choices),
-                        ),
-                )
-                .child(
-                    column()
-                        .gap(px(POPOVER_PADDING))
-                        .pt(px(POPOVER_PADDING))
-                        .border_t_1()
-                        .border_color(rgb(palette().border))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Manual diff"))
-                        .child(
-                            row()
-                                .items_start()
-                                .gap(px(POPOVER_PADDING))
-                                .child(self.form_field(
-                                    &form.base_input,
-                                    "base-input",
-                                    "Base",
-                                    "Base branch; leave blank to detect",
-                                ))
-                                .child(div().flex().w(relative(0.65)).min_w_0().child(
-                                    self.form_field(
-                                        &form.head_input,
-                                        "head-input",
-                                        "Branch or PR",
-                                        "Branch, PR number or URL; leave blank for HEAD",
-                                    ),
-                                )),
-                        ),
-                );
+        let mut choices = popover_menu_section();
+        for (i, branch) in form.local_branches.iter().enumerate() {
+            let branch = branch.clone();
+            let serial = form.serial;
+            choices = choices.child(
+                choice_button(("local-branch", i), false)
+                    .disabled(self.submitting)
+                    .accessibility_label(format!("Open local branch {branch}"))
+                    .child(
+                        Icon::new(IconName::GitBranch)
+                            .size(px(PILL_ICON_SIZE))
+                            .flex_shrink_0()
+                            .text_color(rgb(palette().muted)),
+                    )
+                    .child(choice_item_body(branch.clone(), "Local branch"))
+                    .child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(px(12.))
+                            .text_color(rgb(palette().muted)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_local_branch(&branch, serial, window, cx)
+                    })),
+            );
         }
+        if form.branches_loading {
+            choices = choices.child(popover_status("Loading local branches…"));
+        } else if let Some(error) = &form.branches_error {
+            choices =
+                choices.child(popover_status(error.clone()).text_color(rgb(palette().danger)));
+        } else if form.local_branches.is_empty() {
+            choices = choices.child(popover_status("No local branches yet."));
+        }
+        let mut manual = column()
+            .px(px(HEADER_PILL_PADDING))
+            .py(px(8.))
+            .gap(px(UI_SPACING))
+            .child(popover_section_heading("Manual diff"))
+            .child(
+                row()
+                    .items_start()
+                    .gap(px(HEADER_PILL_PADDING))
+                    .child(self.form_field(
+                        &form.base_input,
+                        "base-input",
+                        "Base",
+                        "Base branch; leave blank to detect",
+                    ))
+                    .child(div().flex().w(relative(0.65)).min_w_0().child(
+                        self.form_field(
+                            &form.head_input,
+                            "head-input",
+                            "Branch or PR",
+                            "Branch, PR number or URL; leave blank for HEAD",
+                        ),
+                    )),
+            );
         if let Some(error) = &self.error {
-            body = body.child(div().text_color(rgb(palette().danger)).child(error.clone()));
+            manual = manual.child(div().text_color(rgb(palette().danger)).child(error.clone()));
         }
+        let body = column()
+            .child(
+                column()
+                    .pt(px(8.))
+                    .child(
+                        popover_section_heading("Branches")
+                            .px(px(HEADER_PILL_PADDING))
+                            .pb(px(2.)),
+                    )
+                    .child(
+                        div()
+                            .id("branch-options")
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .child(choices),
+                    ),
+            )
+            .child(popover_divider())
+            .child(manual);
         {
             let label = if self.submitting {
                 "Working…"
@@ -437,7 +402,7 @@ impl Sift {
             );
         }
         let max_height = (window.viewport_size().height - px(80.)).max(px(220.));
-        popover_surface()
+        dropdown_surface()
             .id("review-popover")
             .debug_selector(|| "review-popover".into())
             .when(interactive, |d| {
@@ -452,13 +417,7 @@ impl Sift {
             .max_w_full()
             .max_h(max_height)
             .child(
-                row()
-                    .h(px(HEADER_HEIGHT))
-                    .flex_shrink_0()
-                    .pl(px(POPOVER_PADDING))
-                    .pr(px(UI_SPACING))
-                    .border_b_1()
-                    .border_color(rgb(palette().border))
+                popover_header()
                     .child(
                         div()
                             .flex_shrink_0()
@@ -492,10 +451,10 @@ impl Sift {
                             &ClosePopover,
                             "SiftPopover",
                         )
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_branch_popover(window, cx)
-                            })),
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_branch_popover(window, cx)
+                        })),
                     ),
             )
             .child(
@@ -504,18 +463,9 @@ impl Sift {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .p(px(POPOVER_PADDING))
                     .child(body),
             )
-            .child(
-                div()
-                    .px(px(POPOVER_PADDING))
-                    .py(px(UI_SPACING))
-                    .flex_shrink_0()
-                    .border_t_1()
-                    .border_color(rgb(palette().border))
-                    .child(footer),
-            )
+            .child(popover_footer().child(footer))
             .map(|d| {
                 if interactive {
                     d.focus_trap("popover-trap", &self.branch_popover.focus)

@@ -95,16 +95,9 @@ impl Sift {
             .id("settings")
             .debug_selector(|| "settings-modal".into())
             .w(px(SETTINGS_WIDTH))
-            .overflow_hidden()
             .occlude()
             .child(
-                row()
-                    .h(px(HEADER_HEIGHT))
-                    .flex_shrink_0()
-                    .pl(px(POPOVER_PADDING))
-                    .pr(px(UI_SPACING))
-                    .border_b_1()
-                    .border_color(rgb(palette().border))
+                popover_header()
                     .child(
                         div()
                             .flex_1()
@@ -128,7 +121,7 @@ impl Sift {
                             .flex_shrink_0()
                             .self_stretch()
                             .p(px(UI_SPACING))
-                            .gap(px(2.))
+                            .gap(px(POPOVER_ITEM_GAP))
                             .bg(rgb(palette().panel))
                             .border_r_1()
                             .border_color(rgb(palette().border))
@@ -139,17 +132,15 @@ impl Sift {
                                 ]
                                 .into_iter()
                                 .map(|(section, label)| {
-                                    choice_button(
-                                        ("settings-section", section as usize),
-                                        self.settings_section == section,
-                                    )
-                                    .h(px(LIST_ROW_HEIGHT))
-                                    .child(label)
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
+                                    let selected = self.settings_section == section;
+                                    menu_item(("settings-section", section as usize), selected)
+                                        .rounded(px(CONTROL_RADIUS))
+                                        .px(px(CONTROL_PADDING))
+                                        .when(selected, selected_surface)
+                                        .child(label)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             this.show_settings_section(section, cx)
-                                        },
-                                    ))
+                                        }))
                                 }),
                             ),
                     )
@@ -201,7 +192,6 @@ impl Sift {
             .min_w_0()
             .px(px(POPOVER_PADDING))
             .py(px(UI_SPACING))
-            .text_size(px(12.))
             .child(section_heading("Diff viewer defaults"))
             .child(setting_row(
                 "Diff layout",
@@ -247,7 +237,6 @@ impl Sift {
             .min_w_0()
             .px(px(POPOVER_PADDING))
             .py(px(UI_SPACING))
-            .text_size(px(12.))
             .child(section_heading("Theme"))
             .child(
                 row().pt(px(4.)).gap(px(8.)).children(
@@ -358,13 +347,7 @@ fn mock_window(p: &Palette) -> Div {
 }
 
 fn section_heading(label: &'static str) -> Div {
-    div()
-        .pt(px(UI_SPACING))
-        .pb(px(4.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(palette().muted))
-        .child(label)
+    popover_section_heading(label).pt(px(UI_SPACING)).pb(px(4.))
 }
 
 fn setting_row(label: &'static str, control: impl IntoElement) -> Div {

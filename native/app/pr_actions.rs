@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-const PR_MENU_WIDTH: f32 = 260.;
+const PR_MENU_WIDTH: f32 = 220.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -168,27 +168,9 @@ impl Sift {
         }
 
         let open = self.pr_actions.open && self.pr_actions.url == pr.url;
-        let trigger = pill_surface(BaseButton::new("pr-actions-trigger"))
+        let trigger = icon_dropdown_pill_button("pr-actions-trigger", label, status_icon, open)
             .debug_selector(|| "pr-status-pill".into())
-            .flex_shrink_0()
-            .styles(|styles| {
-                styles.selected(|d| {
-                    d.bg(rgb(palette().hover))
-                        .border_color(rgb(palette().selected_border))
-                })
-            })
-            .focus_visible(|d| d.border_color(rgb(palette().focus)))
-            .selected(open)
-            .aria_expanded(open)
-            .accessibility_label(format!("Pull request actions: {label}"))
-            .child(status_icon)
-            .child(label)
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(PILL_ICON_SIZE))
-                    .flex_shrink_0()
-                    .text_color(rgb(palette().muted)),
-            );
+            .accessibility_label(format!("Pull request actions: {label}"));
 
         let popover = AnimatedPopover::new("pr-actions", open, window, cx);
         let menu = popover
@@ -221,23 +203,17 @@ impl Sift {
     ) -> AnyElement {
         let actions = &self.pr_actions;
         let busy = actions.busy;
-        let surface = popover_surface()
+        let surface = dropdown_surface()
             .id("pr-actions-menu")
             .debug_selector(|| "pr-actions-menu".into())
-            .w(px(PR_MENU_WIDTH))
-            .p(px(UI_SPACING))
-            .gap(px(2.))
-            .text_size(px(12.))
-            .text_color(rgb(palette().text));
+            .w(px(PR_MENU_WIDTH));
 
         if let Some(method) = actions.confirm {
             return surface
-                .gap(px(UI_SPACING))
                 .child(
                     div()
-                        .px(px(UI_SPACING))
-                        .pt(px(2.))
-                        .line_height(px(16.))
+                        .px(px(HEADER_PILL_PADDING))
+                        .py(px(8.))
                         .child(format!(
                             "{} #{} into {}?",
                             method.confirm_label(),
@@ -245,13 +221,16 @@ impl Sift {
                             pr.base_ref_name
                         )),
                 )
+                .child(popover_divider())
                 .child(
                     row()
+                        .p(px(DROPDOWN_PADDING))
                         .justify_end()
-                        .gap(px(UI_SPACING))
+                        .gap(px(DROPDOWN_PADDING))
                         .child(
                             pill_button("cancel-merge", "Cancel", None)
                                 .debug_selector(|| "cancel-merge".into())
+                                .rounded(px(DROPDOWN_ITEM_RADIUS))
                                 .disabled(busy)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.confirm_merge(None, cx)),
@@ -268,6 +247,7 @@ impl Sift {
                                 None,
                             )
                             .debug_selector(|| "confirm-merge".into())
+                            .rounded(px(DROPDOWN_ITEM_RADIUS))
                             .disabled(busy)
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
@@ -290,27 +270,23 @@ impl Sift {
         };
         surface
             .child(
-                menu_item("pr-draft-toggle", draft_icon, draft_label)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_pr_action(json!({ "type": draft_action }), window, cx)
-                    })),
+                popover_menu_section().child(
+                    pr_menu_item("pr-draft-toggle", draft_icon, draft_label)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.run_pr_action(json!({ "type": draft_action }), window, cx)
+                        })),
+                ),
             )
-            .child(
-                div()
-                    .h(px(1.))
-                    .my(px(3.))
-                    .flex_shrink_0()
-                    .bg(rgb(palette().border)),
-            )
-            .map(|d| match &actions.methods {
-                None => d.child(menu_note("Loading merge options…")),
-                Some(Err(_)) => d.child(menu_note("Couldn't load merge options")),
+            .child(popover_divider())
+            .child(popover_menu_section().map(|d| match &actions.methods {
+                None => d.child(popover_status("Loading merge options…")),
+                Some(Err(_)) => d.child(popover_status("Couldn't load merge options")),
                 Some(Ok(methods)) if methods.is_empty() => {
-                    d.child(menu_note("This repository allows no merge methods"))
+                    d.child(popover_status("This repository allows no merge methods"))
                 }
                 Some(Ok(methods)) => d.children(methods.iter().map(|&method| {
-                    menu_item(
+                    pr_menu_item(
                         SharedString::from(format!("pr-merge-{}", method.key())),
                         IconName::GitMerge,
                         method.label(),
@@ -320,31 +296,22 @@ impl Sift {
                         cx.listener(move |this, _, _, cx| this.confirm_merge(Some(method), cx)),
                     )
                 })),
-            })
+            }))
             .into_any_element()
     }
 }
 
-fn menu_item(id: impl Into<SharedString>, icon: IconName, label: &'static str) -> BaseButton {
+fn pr_menu_item(id: impl Into<SharedString>, icon: IconName, label: &'static str) -> BaseButton {
     let id = id.into();
     let selector = id.clone();
-    choice_button(id, false)
+    menu_item(id, false)
         .debug_selector(move || selector.to_string())
-        .h(px(CONTROL_HEIGHT))
         .accessibility_label(label)
         .child(
             Icon::new(icon)
-                .size(px(14.))
+                .size(px(PILL_ICON_SIZE))
                 .flex_shrink_0()
                 .text_color(rgb(palette().muted)),
         )
         .child(label)
-}
-
-fn menu_note(text: &'static str) -> Div {
-    div()
-        .px(px(CONTROL_PADDING))
-        .py(px(UI_SPACING))
-        .text_color(rgb(palette().muted))
-        .child(text)
 }

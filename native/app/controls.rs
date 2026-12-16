@@ -1,3 +1,4 @@
+use super::popover::{DROPDOWN_ITEM_PADDING, DROPDOWN_ITEM_RADIUS};
 use super::tooltip::TooltipExt as _;
 use crate::theme::*;
 use gpui_kit::prelude::*;
@@ -216,7 +217,7 @@ fn pill<T: Styled>(element: T) -> T {
         .line_height(px(HEADER_PILL_LINE_HEIGHT))
 }
 
-fn pill_hover(style: StyleRefinement) -> StyleRefinement {
+fn pill_hover<T: Styled>(style: T) -> T {
     style
         .bg(rgb(palette().hover))
         .border_color(rgb(palette().selected_border))
@@ -240,25 +241,36 @@ pub(super) fn static_pill() -> Div {
         .text_color(rgb(palette().text))
 }
 
-pub(super) fn choice_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+fn menu_row_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
     BaseButton::new(id)
         .w_full()
-        .h(px(CHOICE_ROW_HEIGHT))
         .flex_shrink_0()
         .min_w_0()
-        .px(px(CONTROL_PADDING))
-        .gap(px(UI_SPACING))
+        .px(px(DROPDOWN_ITEM_PADDING))
+        .gap(px(6.))
         .justify_start()
         .text_left()
         .text_size(px(12.))
-        .rounded(px(CONTROL_RADIUS))
+        .line_height(px(HEADER_PILL_LINE_HEIGHT))
+        .text_color(rgb(palette().text))
+        .rounded(px(DROPDOWN_ITEM_RADIUS))
         .border_1()
         .border_color(rgba(0x00000000))
-        .when(selected, selected_surface)
-        .hover(move |d| d.bg(rgb(if selected { palette().selected } else { palette().hover })))
+        .when(selected, |d| d.bg(rgb(palette().selected)))
+        .hover(move |d| if selected { d } else { d.bg(rgb(palette().hover)) })
         .focus_visible(|d| d.border_color(rgb(palette().focus)))
         .styles(|styles| styles.disabled(|d| d.opacity(0.5)))
         .aria_selected(selected)
+}
+
+/// Single-line option row in dropdown menus and popover sidebars.
+pub(super) fn menu_item(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+    menu_row_button(id, selected).h(px(HEADER_PILL_HEIGHT))
+}
+
+/// Two-line option row in dropdown pickers.
+pub(super) fn choice_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+    menu_row_button(id, selected).h(px(CHOICE_ROW_HEIGHT))
 }
 
 pub(super) fn icon_button(
@@ -291,9 +303,54 @@ fn icon_button_base(id: impl Into<ElementId>, label: SharedString, icon: IconNam
         .text_color(rgb(palette().muted))
         .hover(|d| d.bg(rgb(palette().hover)).text_color(rgb(palette().text)))
         .focus_visible(|d| d.border_color(rgb(palette().focus)))
-        .styles(|styles| styles.disabled(|d| d.opacity(0.5)))
+        .styles(|styles| {
+            styles
+                .selected(|d| d.bg(rgb(palette().hover)).text_color(rgb(palette().text)))
+                .disabled(|d| d.opacity(0.5))
+        })
         .child(Icon::new(icon).size(px(PILL_ICON_SIZE)))
         .accessibility_label(label)
+}
+
+pub(super) fn dropdown_pill_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+) -> BaseButton {
+    let label = label.into();
+    dropdown_pill_base(id, label.clone(), open)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(dropdown_chevron())
+}
+
+pub(super) fn icon_dropdown_pill_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: impl IntoElement,
+    open: bool,
+) -> BaseButton {
+    let label = label.into();
+    dropdown_pill_base(id, label.clone(), open)
+        .child(icon)
+        .child(label)
+        .child(dropdown_chevron())
+}
+
+fn dropdown_pill_base(id: impl Into<ElementId>, label: SharedString, open: bool) -> BaseButton {
+    pill_surface(BaseButton::new(id))
+        .flex_shrink_0()
+        .styles(|styles| styles.selected(pill_hover).disabled(|d| d.opacity(0.5)))
+        .focus_visible(|d| d.border_color(rgb(palette().focus)))
+        .selected(open)
+        .aria_expanded(open)
+        .accessibility_label(label)
+}
+
+fn dropdown_chevron() -> Icon {
+    Icon::new(IconName::ChevronDown)
+        .size(px(PILL_ICON_SIZE))
+        .flex_shrink_0()
+        .text_color(rgb(palette().muted))
 }
 
 pub(super) fn pill_button(
