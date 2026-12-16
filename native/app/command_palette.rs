@@ -287,15 +287,31 @@ impl Sift {
             )
             .item(
                 item(
-                    if self.view_mode == ReviewViewMode::Intent {
-                        "Switch to full diff"
-                    } else {
-                        "Switch to intent view"
-                    },
-                    IconName::Sparkles,
-                    Box::new(ToggleIntentView),
+                    "Depth: Overview",
+                    IconName::SlidersHorizontal,
+                    Box::new(DepthOverview),
                 )
                 .disabled(!reviewing),
+            )
+            .item(
+                item(
+                    "Depth: Intent",
+                    IconName::SlidersHorizontal,
+                    Box::new(DepthIntent),
+                )
+                .disabled(!reviewing),
+            )
+            .item(
+                item(
+                    "Depth: Expanded",
+                    IconName::SlidersHorizontal,
+                    Box::new(DepthExpanded),
+                )
+                .disabled(!reviewing),
+            )
+            .item(
+                item("Depth: Full", IconName::Files, Box::new(DepthFullDiff))
+                    .disabled(!reviewing),
             )
             .item(
                 item(

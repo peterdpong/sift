@@ -390,11 +390,14 @@ impl Sift {
             )
     }
 
-    pub(super) fn diff_view_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn diff_view_header(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let split = self.diff.read(cx).is_split(cx);
         let wrap = self.diff.read(cx).wraps_lines();
         let single_file = self.diff.read(cx).is_single_file();
-        let intent_active = self.view_mode == ReviewViewMode::Intent;
 
         row()
             .id("diff-view-header")
@@ -430,20 +433,7 @@ impl Sift {
                         )
                     }),
             )
-            .child(
-                pill_button("intent-view-toggle", "Intent", None)
-                    .debug_selector(|| "intent-view-toggle".into())
-                    .selected(intent_active)
-                    .aria_toggled(if intent_active {
-                        accesskit::Toggled::True
-                    } else {
-                        accesskit::Toggled::False
-                    })
-                    .when(intent_active, selected_surface)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_intent_view(window, cx);
-                    })),
-            )
+            .child(self.depth_slider(window, cx))
             .child(
                 icon_pill_button(
                     "file-view-mode",

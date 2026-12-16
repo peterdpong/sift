@@ -331,10 +331,7 @@ impl Render for Sift {
             path: self.file.clone(), loading: self.loading || self.patch_loading, files,
         }, cx));
 
-        let main_pane: AnyElement = match self.view_mode {
-            ReviewViewMode::FullDiff => self.diff.clone().into_any_element(),
-            ReviewViewMode::Intent => self.intent_view(cx),
-        };
+        let main_pane: AnyElement = self.depth_transition_pane(window, cx);
 
         let content =
             if self.review.is_some() {
@@ -342,7 +339,7 @@ impl Render for Sift {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.diff_view_header(cx))
+                    .child(self.diff_view_header(window, cx))
                     .child(
                         row()
                             .items_start()
@@ -433,6 +430,24 @@ impl Render for Sift {
             }))
             .on_action(cx.listener(|this, _: &ToggleIntentView, window, cx| {
                 this.toggle_intent_view(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DepthOverview, window, cx| {
+                this.set_review_depth(ReviewDepth::Overview, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DepthIntent, window, cx| {
+                this.set_review_depth(ReviewDepth::Intent, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DepthExpanded, window, cx| {
+                this.set_review_depth(ReviewDepth::Expanded, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DepthFullDiff, window, cx| {
+                this.set_review_depth(ReviewDepth::FullDiff, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StepDepthOut, window, cx| {
+                this.step_review_depth(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StepDepthIn, window, cx| {
+                this.step_review_depth(1, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Fetch, window, cx| this.fetch(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseCommits, window, cx| {
@@ -596,6 +611,7 @@ mod tests {
             diff,
             file_list,
             view_mode: super::ReviewViewMode::FullDiff,
+            review_depth: super::ReviewDepth::FullDiff,
             intent_state: Default::default(),
             intent_epoch: 0,
             providers: Vec::new(),
@@ -1623,15 +1639,33 @@ mod tests {
             app
         });
 
+        let settle = |cx: &mut VisualTestContext| {
+            draw(cx);
+            cx.executor()
+                .advance_clock(super::depth_slider::DEPTH_MOTION_DURATION);
+            draw(cx);
+        };
+
         draw(cx);
         assert!(cx.debug_bounds("intent-view").is_none());
+        assert!(cx.debug_bounds("depth-slider").is_some());
 
-        // Toggling Intent View with no cached analysis prompts before running any agent prompt.
-        let toggle = cx
-            .debug_bounds("intent-view-toggle")
-            .expect("intent toggle button");
-        cx.simulate_click(toggle.center(), Default::default());
+        // Clicking stop 1 (Intent) starts the non-overlapping paper-fold transition.
+        let stop_intent = cx
+            .debug_bounds("depth-stop-1")
+            .expect("depth slider intent stop");
+        cx.simulate_click(stop_intent.center(), Default::default());
         draw(cx);
+        cx.executor()
+            .advance_clock(super::depth_slider::DEPTH_MOTION_DURATION / 2);
+        draw(cx);
+        assert!(cx.debug_bounds("depth-morph-stage").is_some());
+        assert!(cx.debug_bounds("depth-morph-intent-layer").is_some());
+        assert!(cx.debug_bounds("depth-morph-diff-layer").is_some());
+
+        // Once settled, the paper-fold stage clears and shows the pre-run agent prompt.
+        settle(cx);
+        assert!(cx.debug_bounds("depth-morph-stage").is_none());
         assert!(cx.debug_bounds("intent-prompt").is_some());
         assert!(cx.debug_bounds("intent-run-agent").is_some());
         assert!(cx.debug_bounds("intent-run-heuristic").is_some());
@@ -1639,7 +1673,7 @@ mod tests {
         // Hydrating an intent result renders summary, callout, chapters, slices, and mechanical fold.
         cx.update(|_, cx| {
             view.update(cx, |app, cx| {
-                app.intent_state.intent = Some(ReviewIntent {
+                app.intent_state.set_intent(Some(ReviewIntent {
                     version: 1,
                     digest: "digest-1".into(),
                     generated_at: "2026-12-13T00:00:00Z".into(),
@@ -1660,7 +1694,7 @@ mod tests {
                     chapters: vec![IntentChapter {
                         id: "chapter-1".into(),
                         title: "Harden write boundary".into(),
-                        summary: "Blocks writes outside the checkout.".into(),
+                        summary: String::new(),
                         slices: vec![IntentSlice {
                             id: "slice-1".into(),
                             path: "file00000.rs".into(),
@@ -1700,7 +1734,7 @@ mod tests {
                         mechanical_lines: 16,
                         mechanical_files: 1,
                     },
-                });
+                }));
                 cx.notify();
             });
         });
@@ -1711,24 +1745,61 @@ mod tests {
         assert!(cx.debug_bounds("intent-outside-card").is_some());
         assert!(cx.debug_bounds("intent-chapter-chapter-1").is_some());
         assert!(cx.debug_bounds("intent-slice-slice-1").is_some());
+        assert!(cx.debug_bounds("intent-slice-code-slice-1").is_some());
         assert!(cx.debug_bounds("intent-mechanical-card").is_some());
 
-        // Clicking mechanical toggle expands the folded list.
-        let mech = cx
-            .debug_bounds("intent-mechanical-toggle")
-            .expect("mechanical toggle");
-        cx.simulate_click(mech.center(), Default::default());
+        // Clicking stop 0 (Overview) folds the slice code pleat shut while keeping the file row.
+        let stop_overview = cx
+            .debug_bounds("depth-stop-0")
+            .expect("depth slider overview stop");
+        cx.simulate_click(stop_overview.center(), Default::default());
         draw(cx);
+        cx.executor()
+            .advance_clock(super::depth_slider::DEPTH_MOTION_DURATION / 2);
+        draw(cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).review_depth),
+            super::ReviewDepth::Overview
+        );
+        // Mid-fold: code pleat is still folding before closing cleanly once settled.
+        assert!(cx.debug_bounds("intent-slice-code-slice-1").is_some());
+        settle(cx);
+        assert!(cx.debug_bounds("intent-slice-slice-1").is_some());
+        assert!(cx.debug_bounds("intent-slice-code-slice-1").is_none());
+
+        // Stepping in with cmd-] unfolds the core pleat back open at Intent depth.
+        cx.update(|window, cx| {
+            let focus = view.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("cmd-]");
+        settle(cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).review_depth),
+            super::ReviewDepth::Intent
+        );
+        assert!(cx.debug_bounds("intent-slice-code-slice-1").is_some());
+
+        cx.simulate_keystrokes("cmd-]");
+        settle(cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).review_depth),
+            super::ReviewDepth::Expanded
+        );
         assert!(cx.update(|_, cx| view.read(cx).intent_state.mechanical_expanded));
 
-        // Jumping to a file from intent returns to Full Diff on that file.
+        // Jumping to a file unfolds smoothly back to Full Diff on that file.
         cx.update(|window, cx| {
             view.update(cx, |app, cx| {
                 app.open_file_in_full_diff("file00000.rs".into(), window, cx);
             });
         });
-        draw(cx);
+        settle(cx);
         assert!(cx.debug_bounds("intent-view").is_none());
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).review_depth),
+            super::ReviewDepth::FullDiff
+        );
         assert_eq!(
             cx.update(|_, cx| view.read(cx).file.clone()),
             Some("file00000.rs".into())
