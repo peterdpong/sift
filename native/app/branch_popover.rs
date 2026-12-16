@@ -10,9 +10,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
-use std::time::Duration;
-
-const BRANCHES_REVEAL_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub(super) struct BranchPopover {
     pub(super) form: Option<BranchForm>,
@@ -43,9 +40,6 @@ pub(super) struct BranchForm {
     pub(super) head_input: Entity<InputState>,
     pub(super) serial: u64,
     pub(super) anchor: Option<SharedString>,
-    pub(super) local_branches: Vec<String>,
-    pub(super) branches_loading: bool,
-    pub(super) branches_error: Option<String>,
     pub(super) ready: bool,
 }
 
@@ -60,15 +54,6 @@ impl BranchForm {
             head: (!head.is_empty()).then_some(head),
             mode: Some("branch".into()),
             commit_range: None,
-        }
-    }
-
-    fn local_branch_request(&self, branch: &str) -> ReviewRequest {
-        ReviewRequest {
-            repo: self.request.repo.clone(),
-            head: Some(format!("refs/heads/{branch}")),
-            mode: Some("branch".into()),
-            ..Default::default()
         }
     }
 }
@@ -99,6 +84,7 @@ impl Sift {
         if self.loading || self.patch_loading || self.submitting || self.folder_picker_open {
             return;
         }
+        self.close_repo_switcher(window, cx);
         if self
             .branch_popover
             .form
@@ -124,87 +110,10 @@ impl Sift {
             }),
             serial: self.branch_popover.serial,
             anchor: Some(format!("add-{}", request.repo).into()),
-            local_branches: Vec::new(),
-            branches_loading: self.backend.is_some(),
-            branches_error: self
-                .backend
-                .is_none()
-                .then(|| "The local service is unavailable. Restart Sift.".into()),
-            ready: false,
+            ready: true,
         };
-        let serial = form.serial;
         self.branch_popover.form = Some(form);
-
-        if self.backend.is_some() {
-            self.rpc(
-                "branches",
-                json!({ "repo": request.repo, "localOnly": true }),
-                window,
-                cx,
-                move |this, result, _, cx| {
-                    let Some(form) = this
-                        .branch_popover
-                        .form
-                        .as_mut()
-                        .filter(|form| form.serial == serial)
-                    else {
-                        return;
-                    };
-
-                    form.branches_loading = false;
-                    match result.and_then(decode::<Vec<String>>) {
-                        Ok(branches) => form.local_branches = branches,
-                        Err(error) => form.branches_error = Some(error),
-                    }
-                    this.reveal_branch_popover(serial, cx);
-                },
-            );
-
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor()
-                    .timer(BRANCHES_REVEAL_TIMEOUT)
-                    .await;
-                let _ = this.update(cx, |this, cx| this.reveal_branch_popover(serial, cx));
-            })
-            .detach();
-        } else {
-            self.reveal_branch_popover(serial, cx);
-        }
-
         cx.notify();
-    }
-
-    fn reveal_branch_popover(&mut self, serial: u64, cx: &mut Context<Self>) {
-        let Some(form) = self
-            .branch_popover
-            .form
-            .as_mut()
-            .filter(|form| form.serial == serial && !form.ready)
-        else {
-            return;
-        };
-        form.ready = true;
-        cx.notify();
-    }
-
-    pub(super) fn open_local_branch(
-        &mut self,
-        branch: &str,
-        serial: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.submitting || self.loading || self.patch_loading || self.workspace_busy {
-            return;
-        }
-        let Some(form) = self.branch_popover.form.as_ref().filter(|form| {
-            form.serial == serial && form.local_branches.iter().any(|name| name == branch)
-        }) else {
-            return;
-        };
-        let request = form.local_branch_request(branch);
-        self.close_branch_popover(window, cx);
-        self.load_review(request, None, window, cx);
     }
 
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -308,87 +217,31 @@ impl Sift {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = "Open branch or PR in";
+        let title = "Open diff in";
+        let mut body = column().gap(px(POPOVER_PADDING));
         let mut footer = icon_actions().justify_end();
-        let mut choices = popover_menu_section();
-        for (i, branch) in form.local_branches.iter().enumerate() {
-            let branch = branch.clone();
-            let serial = form.serial;
-            choices = choices.child(
-                choice_button(("local-branch", i), false)
-                    .disabled(self.submitting)
-                    .accessibility_label(format!("Open local branch {branch}"))
-                    .child(
-                        Icon::new(IconName::GitBranch)
-                            .size(px(PILL_ICON_SIZE))
-                            .flex_shrink_0()
-                            .text_color(rgb(palette().muted)),
-                    )
-                    .child(choice_item_body(branch.clone(), "Local branch"))
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(12.))
-                            .text_color(rgb(palette().muted)),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_local_branch(&branch, serial, window, cx)
-                    })),
-            );
-        }
-        if form.branches_loading {
-            choices = choices.child(popover_status("Loading local branches…"));
-        } else if let Some(error) = &form.branches_error {
-            choices =
-                choices.child(popover_status(error.clone()).text_color(rgb(palette().danger)));
-        } else if form.local_branches.is_empty() {
-            choices = choices.child(popover_status("No local branches yet."));
-        }
-        let mut manual = column()
-            .px(px(HEADER_PILL_PADDING))
-            .py(px(8.))
-            .gap(px(UI_SPACING))
-            .child(popover_section_heading("Manual diff"))
-            .child(
-                row()
-                    .items_start()
-                    .gap(px(HEADER_PILL_PADDING))
-                    .child(self.form_field(
-                        &form.base_input,
-                        "base-input",
-                        "Base",
-                        "Base branch; leave blank to detect",
-                    ))
-                    .child(div().flex().w(relative(0.65)).min_w_0().child(
-                        self.form_field(
-                            &form.head_input,
-                            "head-input",
-                            "Branch or PR",
-                            "Branch, PR number or URL; leave blank for HEAD",
-                        ),
-                    )),
-            );
-        if let Some(error) = &self.error {
-            manual = manual.child(div().text_color(rgb(palette().danger)).child(error.clone()));
-        }
-        let body = column()
-            .child(
-                column()
-                    .pt(px(8.))
-                    .child(
-                        popover_section_heading("Branches")
-                            .px(px(HEADER_PILL_PADDING))
-                            .pb(px(2.)),
-                    )
-                    .child(
-                        div()
-                            .id("branch-options")
-                            .max_h(px(220.))
-                            .overflow_y_scroll()
-                            .child(choices),
+        body = body.child(
+            row()
+                .items_start()
+                .gap(px(POPOVER_PADDING))
+                .child(self.form_field(
+                    &form.base_input,
+                    "base-input",
+                    "Base",
+                    "Base branch; leave blank to detect",
+                ))
+                .child(div().flex().w(relative(0.65)).min_w_0().child(
+                    self.form_field(
+                        &form.head_input,
+                        "head-input",
+                        "Branch or PR",
+                        "Branch, PR number or URL; leave blank for HEAD",
                     ),
-            )
-            .child(popover_divider())
-            .child(manual);
+                )),
+        );
+        if let Some(error) = &self.error {
+            body = body.child(div().text_color(rgb(palette().danger)).child(error.clone()));
+        }
         {
             let label = if self.submitting {
                 "Working…"
@@ -413,7 +266,7 @@ impl Sift {
                     }))
                     .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
             })
-            .w(px(650.))
+            .w(px(500.))
             .max_w_full()
             .max_h(max_height)
             .child(
@@ -463,6 +316,7 @@ impl Sift {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
+                    .p(px(POPOVER_PADDING))
                     .child(body),
             )
             .child(popover_footer().child(footer))
@@ -499,9 +353,6 @@ mod tests {
             head_input: cx.new(|cx| InputState::new(window, cx)),
             serial: 1,
             anchor: None,
-            local_branches: vec!["feature".into()],
-            branches_loading: false,
-            branches_error: None,
             ready: true,
         }
     }
@@ -511,6 +362,11 @@ mod tests {
         cx.update(gpui_kit::init);
         cx.add_empty_window().update(|window, cx| {
             let form = repo_form(window, cx);
+            let defaults = form.manual_request(cx);
+            assert_eq!(defaults.base, None);
+            assert_eq!(defaults.head, None);
+            assert_eq!(defaults.mode.as_deref(), Some("branch"));
+
             form.base_input
                 .update(cx, |input, cx| input.set_value(" custom-base ", window, cx));
             form.head_input
@@ -522,35 +378,6 @@ mod tests {
             assert_eq!(request.head.as_deref(), Some("#123"));
             assert_eq!(request.mode.as_deref(), Some("branch"));
             assert_eq!(request.commit_range, None);
-        });
-    }
-
-    #[gpui::test]
-    fn local_branch_opens_independently_of_manual_inputs_and_previous_scope(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(gpui_kit::init);
-        cx.add_empty_window().update(|window, cx| {
-            let form = repo_form(window, cx);
-            let defaults = form.manual_request(cx);
-            assert_eq!(defaults.base, None);
-            assert_eq!(defaults.head, None);
-            assert_eq!(defaults.mode.as_deref(), Some("branch"));
-
-            form.base_input
-                .update(cx, |input, cx| input.set_value("custom-base", window, cx));
-            form.head_input
-                .update(cx, |input, cx| input.set_value("#123", window, cx));
-            let request = form.local_branch_request("feature");
-            assert_eq!(
-                request,
-                ReviewRequest {
-                    repo: "/selected-repo".into(),
-                    head: Some("refs/heads/feature".into()),
-                    mode: Some("branch".into()),
-                    ..Default::default()
-                }
-            );
         });
     }
 }

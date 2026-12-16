@@ -1,6 +1,8 @@
 use super::controls::*;
 use super::popover::{PopoverMotion, popover_surface};
+use super::sidebar::visible_local_branches;
 use super::*;
+use crate::model::{PullRequestQueueItem, PullRequestQueueRole};
 use crate::theme::*;
 use crate::workspace_state::TabKind;
 use gpui_kit::assets::IconName;
@@ -68,6 +70,7 @@ impl Sift {
         if self.branch_popover.is_open() {
             self.close_branch_popover(window, cx);
         }
+        self.close_repo_switcher(window, cx);
         let state = self
             .command_palette
             .get_or_insert_with(|| cx.new(|cx| CommandState::new(window, cx)))
@@ -113,13 +116,71 @@ impl Sift {
 
         let mut targets = Vec::new();
         let mut command = Command::new(state);
-        for project in &self.workspace.projects {
+
+        if let Some(project) = self.workspace.active_project() {
+            let repo = project.repo.clone();
+            let local = self.queue.local.get(&repo);
+            let prs = self.queue.pull_requests.get(&repo);
+
+            // Active repository review queue items.
             let mut group = CommandGroup::new().label(project.name.clone());
             let mut rows = Vec::new();
-            for tab in &project.tabs {
+
+            let current_tab = project.tabs.iter().find(|t| t.kind == TabKind::Current);
+            let wt_active = current_tab
+                .is_some_and(|tab| self.workspace.active_tab_id.as_ref() == Some(&tab.id));
+            let wt_label = local
+                .map(|q| format!("Working tree · {}", q.working_tree.branch))
+                .or_else(|| current_tab.map(|t| t.label.clone()))
+                .unwrap_or_else(|| "Working tree".into());
+            group = group.item(
+                palette_item(wt_label, IconName::MonitorDot, None, wt_active)
+                    .keywords([project.name.clone(), "working tree".into()]),
+            );
+            rows.push(PaletteTarget::Tab(
+                current_tab
+                    .map(|t| t.request.clone())
+                    .unwrap_or_else(|| ReviewRequest::working_tree(repo.clone())),
+                current_tab.and_then(|t| t.file.clone()),
+            ));
+
+            if let Some(pr_queue) = prs {
+                for pr in &pr_queue.items {
+                    let icon = if pr.is_draft {
+                        IconName::GitPullRequestDraft
+                    } else if pr.role == PullRequestQueueRole::ReviewRequested {
+                        IconName::GitPullRequestArrow
+                    } else {
+                        IconName::GitPullRequest
+                    };
+                    let label = format!("#{} {}", pr.number, pr.title);
+                    group = group.item(palette_item(label, icon, None, false).keywords([
+                        project.name.clone(),
+                        pr.author.clone(),
+                        pr.head_ref_name.clone(),
+                        format!("PR #{}", pr.number),
+                    ]));
+                    rows.push(PaletteTarget::PullRequest(repo.clone(), pr.clone()));
+                }
+            }
+
+            if let Some(local_queue) = local {
+                for branch in visible_local_branches(local_queue) {
+                    group = group.item(
+                        palette_item(branch.name.clone(), IconName::GitBranch, None, false)
+                            .keywords([project.name.clone(), branch.subject.clone()]),
+                    );
+                    rows.push(PaletteTarget::LocalBranch(
+                        repo.clone(),
+                        branch.ref_name.clone(),
+                    ));
+                }
+            }
+
+            for tab in super::sidebar::custom_tabs(project, local, prs) {
                 let active = self.workspace.active_tab_id.as_ref() == Some(&tab.id);
-                let icon = if tab.kind == TabKind::Current {
-                    IconName::MonitorDot
+                let icon = if tab.kind == TabKind::Pr {
+                    IconName::GitPullRequest
                 } else {
                     IconName::GitBranch
                 };
@@ -129,19 +190,41 @@ impl Sift {
                 );
                 rows.push(PaletteTarget::Tab(tab.request.clone(), tab.file.clone()));
             }
+
             group = group
                 .item(
                     palette_item("Open a branch or PR…", IconName::Plus, None, false)
-                        .keywords([project.name.clone()]),
+                        .keywords([project.name.clone(), "custom diff".into()]),
                 )
                 .item(
                     palette_item("Remove from sidebar", IconName::FolderMinus, None, false)
                         .keywords([project.name.clone()]),
                 );
-            rows.push(PaletteTarget::OpenBranch(project.repo.clone()));
-            rows.push(PaletteTarget::RemoveProject(project.repo.clone()));
+            rows.push(PaletteTarget::OpenBranch(repo.clone()));
+            rows.push(PaletteTarget::RemoveProject(repo));
             targets.push(rows);
             command = command.group(group);
+        }
+
+        if self.workspace.projects.len() > 1 {
+            let active_repo = self.workspace.active_repo();
+            let mut repo_group = CommandGroup::new().label("Repositories");
+            let mut repo_rows = Vec::new();
+            for project in &self.workspace.projects {
+                let is_active = active_repo == Some(project.repo.as_str());
+                repo_group = repo_group.item(
+                    palette_item(
+                        format!("Switch to {}", project.name),
+                        IconName::FolderGit2,
+                        None,
+                        is_active,
+                    )
+                    .keywords([project.name.clone(), project.repo.clone()]),
+                );
+                repo_rows.push(PaletteTarget::SwitchRepo(project.repo.clone()));
+            }
+            targets.push(repo_rows);
+            command = command.group(repo_group);
         }
         command = command.group(self.palette_actions(cx));
 
@@ -169,6 +252,15 @@ impl Sift {
                     match target {
                         Some(PaletteTarget::Tab(request, file)) => {
                             this.load_review(request, file, window, cx)
+                        }
+                        Some(PaletteTarget::PullRequest(repo, pr)) => {
+                            this.open_queued_pr(repo, pr, window, cx)
+                        }
+                        Some(PaletteTarget::LocalBranch(repo, branch_ref)) => {
+                            this.open_queued_branch(repo, branch_ref, window, cx)
+                        }
+                        Some(PaletteTarget::SwitchRepo(repo)) => {
+                            this.switch_repo(repo, window, cx)
                         }
                         Some(PaletteTarget::OpenBranch(repo)) => {
                             if this.sidebar_collapsed {
@@ -369,6 +461,9 @@ impl Sift {
 #[derive(Clone)]
 enum PaletteTarget {
     Tab(ReviewRequest, Option<String>),
+    PullRequest(String, PullRequestQueueItem),
+    LocalBranch(String, String),
+    SwitchRepo(String),
     OpenBranch(String),
     RemoveProject(String),
 }
