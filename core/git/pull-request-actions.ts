@@ -1,4 +1,4 @@
-import { runCommandText } from './command';
+import { runCommand, runCommandText } from './command';
 import { rootOf } from './refs';
 import type { PullRequest } from './types';
 
@@ -8,7 +8,8 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
 export type PullRequestAction =
   | { type: 'ready' }
   | { type: 'draft' }
-  | { type: 'merge'; method: MergeMethod };
+  | { type: 'merge'; method: MergeMethod }
+  | { type: 'editBody'; body: string };
 
 const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/;
 const PULL_REQUEST_FIELDS =
@@ -37,6 +38,11 @@ export function pullRequestActionArgs(
         throw new Error('Unknown merge method.');
       }
       return ['pr', 'merge', `--${action.method}`, url];
+    case 'editBody':
+      if (typeof action.body !== 'string') {
+        throw new Error('Pull request description must be text.');
+      }
+      return ['pr', 'edit', url, '--body-file', '-'];
     default:
       throw new Error('Unknown pull request action.');
   }
@@ -74,7 +80,12 @@ export async function runPullRequestAction(
   action: PullRequestAction,
 ): Promise<PullRequest> {
   const root = await rootOf(repo);
-  await runCommandText('gh', pullRequestActionArgs(url, action), root);
+  const args = pullRequestActionArgs(url, action);
+  if (action.type === 'editBody') {
+    await runCommand('gh', args, { cwd: root, input: action.body });
+  } else {
+    await runCommandText('gh', args, root);
+  }
   const details = JSON.parse(
     await runCommandText(
       'gh',

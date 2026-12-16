@@ -1466,6 +1466,7 @@ mod tests {
                                     body: "The PR description.".into(),
                                     ..Default::default()
                                 },
+                                on_save: None,
                             }),
                     )
             }
@@ -1645,5 +1646,124 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
         assert!(cx.debug_bounds("pr-merge-squash").is_some());
+    }
+
+    #[gpui::test]
+    fn pr_description_can_be_edited_saved_and_cancelled(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        struct EditHost {
+            pr: crate::model::PullRequest,
+            saved: Rc<RefCell<Vec<String>>>,
+            fail_next: Rc<std::cell::Cell<bool>>,
+        }
+
+        impl Render for EditHost {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let entity = cx.entity().downgrade();
+                let saved = self.saved.clone();
+                let fail_next = self.fail_next.clone();
+                let on_save: crate::app::header::SavePrDescription =
+                    Rc::new(move |body, done, window, cx| {
+                        if fail_next.replace(false) {
+                            done(Err("Failed to update PR".into()), window, cx);
+                            return;
+                        }
+                        saved.borrow_mut().push(body.clone());
+                        _ = entity.update(cx, |host, cx| {
+                            host.pr.body = body;
+                            cx.notify();
+                        });
+                        done(Ok(()), window, cx);
+                    });
+                div().size_full().p_4().child(
+                    super::interactive_pill()
+                        .w(px(240.))
+                        .child(crate::app::header::PrDescription {
+                            id: "editable-pr-description".into(),
+                            pull_request: self.pr.clone(),
+                            on_save: Some(on_save),
+                        }),
+                )
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::app::bind_shortcuts(cx);
+            cx.set_reduce_motion(true);
+        });
+        let saved = Rc::new(RefCell::new(Vec::new()));
+        let fail_next = Rc::new(std::cell::Cell::new(false));
+        let (host, cx) = cx.add_window_view(|_, _| EditHost {
+            pr: crate::model::PullRequest {
+                number: 14,
+                title: "Refine the UI".into(),
+                body: "Initial body".into(),
+                url: "https://github.com/owner/repo/pull/14".into(),
+                state: "OPEN".into(),
+                ..Default::default()
+            },
+            saved: saved.clone(),
+            fail_next: fail_next.clone(),
+        });
+        draw(cx);
+
+        // Hover title to reveal the description card and click Edit.
+        let title = cx.debug_bounds("pr-title-text").unwrap();
+        cx.simulate_mouse_move(title.center(), None, Default::default());
+        draw(cx);
+        draw(cx);
+        let edit = cx.debug_bounds("edit-pr-description").expect("Edit button");
+        cx.simulate_click(edit.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("pr-description-editor").is_some());
+        assert!(cx.debug_bounds("edit-pr-description").is_none());
+
+        // Moving the pointer outside does not dismiss the card while editing.
+        cx.simulate_mouse_move(
+            gpui_kit::point(px(900.), px(450.)),
+            None,
+            Default::default(),
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        draw(cx);
+        assert!(cx.debug_bounds("pr-description-editor").is_some());
+
+        // Pressing Escape cancels editing without saving.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("pr-description-editor").is_none());
+        assert!(saved.borrow().is_empty());
+
+        // Re-open, edit, hit a save error (keeps editor open), then save via Cmd+Enter.
+        cx.simulate_mouse_move(title.center(), None, Default::default());
+        draw(cx);
+        draw(cx);
+        let edit = cx.debug_bounds("edit-pr-description").expect("Edit button");
+        cx.simulate_click(edit.center(), Default::default());
+        draw(cx);
+        cx.simulate_input(" updated");
+
+        fail_next.set(true);
+        let save = cx.debug_bounds("save-pr-description").unwrap();
+        cx.simulate_click(save.center(), Default::default());
+        draw(cx);
+        assert!(
+            cx.debug_bounds("pr-description-editor").is_some(),
+            "keep editor open on save error"
+        );
+        assert!(cx.debug_bounds("pr-description-error").is_some());
+
+        cx.simulate_keystrokes("cmd-enter");
+        draw(cx);
+        assert!(cx.debug_bounds("pr-description-editor").is_none());
+        assert_eq!(saved.borrow().as_slice(), ["Initial body updated"]);
+        assert_eq!(
+            cx.update(|_, cx| host.read(cx).pr.body.clone()),
+            "Initial body updated"
+        );
     }
 }
