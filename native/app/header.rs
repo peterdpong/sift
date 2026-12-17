@@ -2,8 +2,9 @@ use super::*;
 use super::branch_comparison::branch_comparison;
 use super::controls::*;
 use super::popover::*;
+use super::pr_actions::pr_status_style;
 use super::view::SIDEBAR_WIDTH;
-use crate::model::{PullRequest, PullRequestStatus};
+use crate::model::PullRequest;
 use crate::theme::*;
 use gpui_kit::{
     assets::IconName,
@@ -21,50 +22,19 @@ pub(super) const PR_CARD_GAP: f32 = 2.;
 const PR_CARD_PADDING_Y: f32 = 8.;
 pub(super) const PR_CARD_LINK_INSET: f32 = 4.;
 
+const PR_CARD_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 #[derive(IntoElement)]
 pub(super) struct PrDescription {
     pub(super) id: SharedString,
     pub(super) pull_request: PullRequest,
 }
 
-#[derive(Default)]
-struct PrDescriptionState {
-    open: bool,
-    trigger_hovered: bool,
-    content_hovered: bool,
-    close_task: Option<Task<()>>,
-}
-
-impl PrDescriptionState {
-    fn update_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_task = None;
-        if self.trigger_hovered || self.content_hovered {
-            if !self.open {
-                self.open = true;
-                cx.notify();
-            }
-        } else if self.open {
-            // Allow the pointer to cross the gap before starting the exit fade.
-            self.close_task = Some(cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(150))
-                    .await;
-                let _ = this.update_in(cx, |state, _, cx| {
-                    if !state.trigger_hovered && !state.content_hovered {
-                        state.open = false;
-                        cx.notify();
-                    }
-                });
-            }));
-        }
-    }
-}
-
 impl RenderOnce for PrDescription {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state =
             window.use_keyed_state((ElementId::from(self.id.clone()), "hover"), cx, |_, _| {
-                PrDescriptionState::default()
+                HoverCardState::default()
             });
         let open = state.read(cx).open;
         let motion = PopoverMotion::new(format!("{}-motion", self.id), open, window, cx);
@@ -80,7 +50,13 @@ impl RenderOnce for PrDescription {
                 .child(format!("{}  #{}", pr.title, pr.number))
                 .on_hover(window.listener_for(&state, |state, hovered, window, cx| {
                     state.trigger_hovered = *hovered;
-                    state.update_hover(window, cx);
+                    state.update_hover(
+                        false,
+                        std::time::Duration::ZERO,
+                        PR_CARD_CLOSE_DELAY,
+                        window,
+                        cx,
+                    );
                 })),
         )
         .anchor(Anchor::TopLeft)
@@ -107,7 +83,13 @@ impl RenderOnce for PrDescription {
                     .whitespace_normal()
                     .on_hover(window.listener_for(&state, |state, hovered, window, cx| {
                         state.content_hovered = *hovered;
-                        state.update_hover(window, cx);
+                        state.update_hover(
+                            false,
+                            std::time::Duration::ZERO,
+                            PR_CARD_CLOSE_DELAY,
+                            window,
+                            cx,
+                        );
                     }))
                     .child(
                         row()
@@ -169,11 +151,9 @@ impl RenderOnce for PrDescription {
 }
 
 fn pull_request_meta(pr: &PullRequest) -> Div {
-    let status = pr.status().map(|status| match status {
-        PullRequestStatus::Open => ("Open", palette().success),
-        PullRequestStatus::Draft => ("Draft", palette().muted),
-        PullRequestStatus::Merged => ("Merged", palette().purple),
-        PullRequestStatus::Closed => ("Closed", palette().danger),
+    let status = pr.status().map(|status| {
+        let (label, _, color) = pr_status_style(status);
+        (label, color)
     });
     row()
         .gap(px(4.))

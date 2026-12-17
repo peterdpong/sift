@@ -5,7 +5,7 @@ use crate::model::{PullRequest, PullRequestStatus};
 use crate::theme::*;
 use gpui_kit::{
     assets::IconName,
-    base::{Button as BaseButton, Popover},
+    base::Popover,
     component::Icon,
 };
 use serde::Deserialize;
@@ -55,7 +55,48 @@ pub(super) struct PrActions {
     busy: bool,
 }
 
+pub(super) fn pr_status_style(status: PullRequestStatus) -> (&'static str, IconName, u32) {
+    let p = palette();
+    match status {
+        PullRequestStatus::Open => ("Open", IconName::GitPullRequest, p.success),
+        PullRequestStatus::Draft => ("Draft", IconName::GitPullRequestDraft, p.muted),
+        PullRequestStatus::Merged => ("Merged", IconName::GitMerge, p.purple),
+        PullRequestStatus::Closed => ("Closed", IconName::GitPullRequestClosed, p.danger),
+    }
+}
+
+pub(super) fn pr_draft_toggle(is_draft: bool) -> (&'static str, IconName, &'static str) {
+    if is_draft {
+        ("Ready for review", IconName::GitPullRequest, "ready")
+    } else {
+        ("Convert to draft", IconName::GitPullRequestDraft, "draft")
+    }
+}
+
 impl Sift {
+    pub(super) fn apply_updated_pull_request(
+        &mut self,
+        _repo: &str,
+        key: Option<&str>,
+        updated: PullRequest,
+    ) {
+        if let Some(key) = key {
+            self.pull_requests.insert(key.to_owned(), updated.clone());
+            if let Some(review) = self.review.as_mut().filter(|r| r.key == key) {
+                review.pull_request = Some(updated);
+            }
+        } else if let Some(review) = self.review.as_mut()
+            && review
+                .pull_request
+                .as_ref()
+                .is_some_and(|pr| pr.number == updated.number && pr.url == updated.url)
+        {
+            self.pull_requests
+                .insert(review.key.clone(), updated.clone());
+            review.pull_request = Some(updated);
+        }
+    }
+
     fn open_pr_actions(&mut self, url: String, window: &Window, cx: &mut Context<Self>) {
         let Some(review) = &self.review else { return };
         let repo = review.request.repo.clone();
@@ -106,6 +147,7 @@ impl Sift {
         }
         let key = review.key.clone();
         let repo = review.request.repo.clone();
+        let target_repo = repo.clone();
         let url = self.pr_actions.url.clone();
         self.pr_actions.busy = true;
         cx.notify();
@@ -120,12 +162,7 @@ impl Sift {
                 this.pr_actions.confirm = None;
                 if let Some(value) = this.result(result) {
                     match decode::<PullRequest>(value) {
-                        Ok(pr) => {
-                            this.pull_requests.insert(key.clone(), pr.clone());
-                            if let Some(review) = this.review.as_mut().filter(|r| r.key == key) {
-                                review.pull_request = Some(pr);
-                            }
-                        }
+                        Ok(pr) => this.apply_updated_pull_request(&target_repo, Some(&key), pr),
                         Err(error) => this.error = Some(error),
                     }
                 }
@@ -141,12 +178,7 @@ impl Sift {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let status = pr.status()?;
-        let (label, icon, color) = match status {
-            PullRequestStatus::Open => ("Open", IconName::GitPullRequest, palette().success),
-            PullRequestStatus::Draft => ("Draft", IconName::GitPullRequestDraft, palette().muted),
-            PullRequestStatus::Merged => ("Merged", IconName::GitMerge, palette().purple),
-            PullRequestStatus::Closed => ("Closed", IconName::GitPullRequestClosed, palette().danger),
-        };
+        let (label, icon, color) = pr_status_style(status);
         let status_icon = Icon::new(icon)
             .size(px(PILL_ICON_SIZE))
             .flex_shrink_0()
@@ -192,7 +224,7 @@ impl Sift {
                 });
             })
             .trigger(trigger);
-        Some(popover.render(picker, menu))
+        Some(popover.render(picker, menu).into_any_element())
     }
 
     fn pr_actions_menu(
@@ -263,15 +295,12 @@ impl Sift {
                 .into_any_element();
         }
 
-        let (draft_label, draft_icon, draft_action) = if status == PullRequestStatus::Draft {
-            ("Ready for review", IconName::GitPullRequest, "ready")
-        } else {
-            ("Convert to draft", IconName::GitPullRequestDraft, "draft")
-        };
+        let (draft_label, draft_icon, draft_action) =
+            pr_draft_toggle(status == PullRequestStatus::Draft);
         surface
             .child(
                 popover_menu_section().child(
-                    pr_menu_item("pr-draft-toggle", draft_icon, draft_label)
+                    icon_menu_item("pr-draft-toggle", draft_icon, draft_label)
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.run_pr_action(json!({ "type": draft_action }), window, cx)
@@ -286,7 +315,7 @@ impl Sift {
                     d.child(popover_status("This repository allows no merge methods"))
                 }
                 Some(Ok(methods)) => d.children(methods.iter().map(|&method| {
-                    pr_menu_item(
+                    icon_menu_item(
                         SharedString::from(format!("pr-merge-{}", method.key())),
                         IconName::GitMerge,
                         method.label(),
@@ -299,19 +328,4 @@ impl Sift {
             }))
             .into_any_element()
     }
-}
-
-fn pr_menu_item(id: impl Into<SharedString>, icon: IconName, label: &'static str) -> BaseButton {
-    let id = id.into();
-    let selector = id.clone();
-    menu_item(id, false)
-        .debug_selector(move || selector.to_string())
-        .accessibility_label(label)
-        .child(
-            Icon::new(icon)
-                .size(px(PILL_ICON_SIZE))
-                .flex_shrink_0()
-                .text_color(rgb(palette().muted)),
-        )
-        .child(label)
 }

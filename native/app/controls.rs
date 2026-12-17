@@ -241,23 +241,31 @@ pub(super) fn static_pill() -> Div {
         .text_color(rgb(palette().text))
 }
 
-fn menu_row_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
-    BaseButton::new(id)
+pub(super) fn menu_row_surface<T: InteractiveElement + Styled>(element: T, selected: bool) -> T {
+    let element = element
         .w_full()
         .flex_shrink_0()
         .min_w_0()
-        .px(px(DROPDOWN_ITEM_PADDING))
-        .gap(px(6.))
-        .justify_start()
-        .text_left()
         .text_size(px(12.))
         .line_height(px(HEADER_PILL_LINE_HEIGHT))
         .text_color(rgb(palette().text))
         .rounded(px(DROPDOWN_ITEM_RADIUS))
         .border_1()
         .border_color(rgba(0x00000000))
-        .when(selected, |d| d.bg(rgb(palette().selected)))
-        .hover(move |d| if selected { d } else { d.bg(rgb(palette().hover)) })
+        .hover(move |d| if selected { d } else { d.bg(rgb(palette().hover)) });
+    if selected {
+        element.bg(rgb(palette().selected))
+    } else {
+        element
+    }
+}
+
+fn menu_row_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+    menu_row_surface(BaseButton::new(id), selected)
+        .px(px(DROPDOWN_ITEM_PADDING))
+        .gap(px(6.))
+        .justify_start()
+        .text_left()
         .focus_visible(|d| d.border_color(rgb(palette().focus)))
         .styles(|styles| styles.disabled(|d| d.opacity(0.5)))
         .aria_selected(selected)
@@ -266,6 +274,46 @@ fn menu_row_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
 /// Single-line option row in dropdown menus and popover sidebars.
 pub(super) fn menu_item(id: impl Into<ElementId>, selected: bool) -> BaseButton {
     menu_row_button(id, selected).h(px(HEADER_PILL_HEIGHT))
+}
+
+/// Single-line dropdown menu action row with a leading icon and debug selector.
+pub(super) fn icon_menu_item(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    label: &'static str,
+) -> BaseButton {
+    icon_menu_item_styled(id, icon, label, false)
+}
+
+/// Destructive single-line dropdown menu action row.
+pub(super) fn danger_menu_item(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    label: &'static str,
+) -> BaseButton {
+    icon_menu_item_styled(id, icon, label, true)
+}
+
+fn icon_menu_item_styled(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    label: &'static str,
+    danger: bool,
+) -> BaseButton {
+    let id = id.into();
+    let selector = id.clone();
+    let p = palette();
+    menu_item(id, false)
+        .debug_selector(move || selector.to_string())
+        .accessibility_label(label)
+        .when(danger, |d| d.text_color(rgb(p.danger)))
+        .child(
+            Icon::new(icon)
+                .size(px(PILL_ICON_SIZE))
+                .flex_shrink_0()
+                .text_color(rgb(if danger { p.danger } else { p.muted })),
+        )
+        .child(label)
 }
 
 /// Two-line option row in dropdown pickers.
@@ -319,7 +367,7 @@ pub(super) fn dropdown_pill_button(
 ) -> BaseButton {
     let label = label.into();
     dropdown_pill_base(id, label.clone(), open)
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().truncate().text_left().child(label))
         .child(dropdown_chevron())
 }
 
@@ -332,7 +380,7 @@ pub(super) fn icon_dropdown_pill_button(
     let label = label.into();
     dropdown_pill_base(id, label.clone(), open)
         .child(icon)
-        .child(label)
+        .child(div().flex_1().min_w_0().truncate().text_left().child(label))
         .child(dropdown_chevron())
 }
 
@@ -410,7 +458,11 @@ fn icon_pill_button_base(
         .text_color(rgb(palette().muted))
         .hover(|d| pill_hover(d).text_color(rgb(palette().text)))
         .focus_visible(|d| d.border_color(rgb(palette().focus)))
-        .styles(|styles| styles.disabled(|d| d.opacity(0.5)))
+        .styles(|styles| {
+            styles
+                .selected(|d| pill_hover(d).text_color(rgb(palette().text)))
+                .disabled(|d| d.opacity(0.5))
+        })
         .child(Icon::new(icon).size(px(PILL_ICON_SIZE)))
         .accessibility_label(label)
 }

@@ -199,7 +199,7 @@ impl AnimatedPopover {
         self.open
     }
 
-    pub(super) fn render(self, popover: Popover, content: Option<impl IntoElement>) -> AnyElement {
+    pub(super) fn render(self, popover: Popover, content: Option<impl IntoElement>) -> Popup {
         let Self { id, open, motion } = self;
         let content = content
             .filter(|_| motion.visible())
@@ -227,6 +227,64 @@ impl AnimatedPopover {
             .when_some(closing, |popup, content| {
                 popup.content(motion.surface(content, false))
             })
-            .into_any_element()
+    }
+}
+
+/// Shared open/close delay state for hover-triggered popovers whose content can
+/// itself be hovered (e.g. header PR cards and sidebar queue hover cards).
+#[derive(Default)]
+pub(super) struct HoverCardState {
+    pub(super) open: bool,
+    pub(super) trigger_hovered: bool,
+    pub(super) content_hovered: bool,
+    pending_task: Option<Task<()>>,
+}
+
+impl HoverCardState {
+    pub(super) fn update_hover(
+        &mut self,
+        suppressed: bool,
+        open_delay: std::time::Duration,
+        close_delay: std::time::Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_task = None;
+        if suppressed {
+            if self.open {
+                self.open = false;
+                cx.notify();
+            }
+            return;
+        }
+        if self.trigger_hovered || self.content_hovered {
+            if !self.open {
+                if open_delay.is_zero() {
+                    self.open = true;
+                    cx.notify();
+                } else {
+                    self.pending_task = Some(cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(open_delay).await;
+                        let _ = this.update_in(cx, |state, _, cx| {
+                            if state.trigger_hovered || state.content_hovered {
+                                state.open = true;
+                                cx.notify();
+                            }
+                        });
+                    }));
+                }
+            }
+        } else if self.open {
+            // Allow the pointer to cross the gap before starting the exit fade.
+            self.pending_task = Some(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(close_delay).await;
+                let _ = this.update_in(cx, |state, _, cx| {
+                    if !state.trigger_hovered && !state.content_hovered {
+                        state.open = false;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
     }
 }

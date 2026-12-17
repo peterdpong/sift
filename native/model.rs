@@ -1,3 +1,4 @@
+use crate::git_format::{checkout_label, short_ref};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -149,14 +150,6 @@ impl PullRequest {
     }
 }
 
-fn short_ref(name: &str) -> String {
-    let name = name
-        .strip_prefix("refs/heads/")
-        .or_else(|| name.strip_prefix("refs/remotes/"))
-        .unwrap_or(name);
-    name.strip_prefix("origin/").unwrap_or(name).to_owned()
-}
-
 impl Review {
     /// The branch being reviewed: the checkout for working trees, else the head ref.
     pub fn branch_label(&self) -> String {
@@ -167,13 +160,9 @@ impl Review {
             return pr.head_ref_name.clone();
         }
         if head != "HEAD" {
-            return short_ref(head);
+            return short_ref(head).to_owned();
         }
-        if self.branch == "detached HEAD" || self.branch.is_empty() {
-            let sha = &self.branch_head_sha;
-            return format!("Detached {}", sha.get(..7).unwrap_or(sha));
-        }
-        self.branch.clone()
+        checkout_label(&self.branch, &self.branch_head_sha)
     }
 
     pub fn comparison_refs(&self) -> (String, String) {
@@ -198,7 +187,7 @@ impl Review {
             }
             head = &pr.head_ref_name;
         }
-        (short_ref(base), short_ref(head))
+        (short_ref(base).to_owned(), short_ref(head).to_owned())
     }
 }
 

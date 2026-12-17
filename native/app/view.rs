@@ -107,7 +107,7 @@ impl Sift {
                 }),
             );
 
-        animated.render(base, content)
+        animated.render(base, content).into_any_element()
     }
 
     fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

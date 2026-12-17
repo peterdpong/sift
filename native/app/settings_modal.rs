@@ -75,7 +75,7 @@ impl Sift {
     }
 
     pub(super) fn settings_button(&self, cx: &mut Context<Self>) -> BaseButton {
-        shortcut_icon_button(
+        shortcut_icon_pill_button(
             "open-settings",
             "Settings",
             IconName::Settings,
