@@ -6,13 +6,16 @@ use gpui::{
     px, relative, size,
 };
 
-type HeaderRenderer = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+use super::state::DisplayRow;
+
+type HeaderRenderer = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
 pub(crate) struct StickyHeader {
-    render: Option<HeaderRenderer>,
+    render: HeaderRenderer,
     header: Option<AnyElement>,
     list: ListState,
-    next: Option<usize>,
+    rows: Rc<Vec<DisplayRow>>,
+    header_rows: Rc<Vec<usize>>,
     /// Receives the laid-out header height so the caller knows how much of the
     /// viewport top the sticky overlay covers.
     reported_height: Rc<Cell<Pixels>>,
@@ -20,16 +23,18 @@ pub(crate) struct StickyHeader {
 
 impl StickyHeader {
     pub(crate) fn new(
-        render: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+        render: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
         list: ListState,
-        next: Option<usize>,
+        rows: Rc<Vec<DisplayRow>>,
+        header_rows: Rc<Vec<usize>>,
         reported_height: Rc<Cell<Pixels>>,
     ) -> Self {
         Self {
-            render: Some(Box::new(render)),
+            render: Box::new(render),
             header: None,
             list,
-            next,
+            rows,
+            header_rows,
             reported_height,
         }
     }
@@ -79,11 +84,21 @@ impl Element for StickyHeader {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let width = bounds.size.width;
-        let Some(render) = self.render.take() else {
+        let top = self.list.logical_scroll_top();
+        let Some(row) = self.rows.get(top.item_ix) else {
+            self.header = None;
+            self.reported_height.set(px(0.));
             return None;
         };
-        let header = self.header.insert(render(window, cx));
+        if matches!(row, DisplayRow::File(_)) && top.offset_in_item == px(0.) {
+            self.header = None;
+            self.reported_height.set(px(0.));
+            return None;
+        }
+        let file = row.file();
+        let next = self.header_rows.get(file + 1).copied();
+        let width = bounds.size.width;
+        let header = self.header.insert((self.render)(file, window, cx));
         let height = header
             .layout_as_root(
                 size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
@@ -94,7 +109,7 @@ impl Element for StickyHeader {
         self.reported_height.set(height);
 
         let mut top = bounds.top();
-        if let Some(next) = self.next.and_then(|ix| self.list.bounds_for_item(ix)) {
+        if let Some(next) = next.and_then(|ix| self.list.bounds_for_item(ix)) {
             top = top.min(next.top() - height);
         }
 

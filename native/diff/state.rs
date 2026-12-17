@@ -7,9 +7,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle, Focusable, ListAlignment,
-    ListOffset, ListState, Pixels, Point, ScrollHandle, SharedString, Size, Subscription, Task,
-    Window, WindowId, point, px,
+    App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    ListAlignment, ListOffset, ListState, Pixels, Point, ScrollHandle, SharedString, Size,
+    Subscription, Task, Window, WindowId, point, px,
 };
 use gpui_kit::base::{
     TextSelection, TextSelectionContentKey, TextSelectionEvent, TextSelectionHandle,
@@ -17,7 +17,7 @@ use gpui_kit::base::{
 
 use super::{
     DiffAnnotation, DiffConflictResolution, DiffFile, DiffFileStatus, DiffInlineUnit,
-    DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffLinePosition, DiffLineRange, DiffMode, DiffScrollbars, DiffSide,
     conflict::ConflictPart,
     presentation::{FilePresentation, PresentationOptions, SyntaxHighlighters},
     search::{SearchMatch, SearchResults},
@@ -257,11 +257,12 @@ pub struct DiffState {
     collapsed: HashSet<SharedString>,
     resolutions: HashMap<(SharedString, usize), DiffConflictResolution>,
     file_rows: Vec<FileRows>,
-    header_rows: Vec<usize>,
+    header_rows: Rc<Vec<usize>>,
     rows: Rc<Vec<DisplayRow>>,
     change_rows: Vec<usize>,
     list: ListState,
     horizontal_scroll: ScrollHandle,
+    scrollbars: Entity<DiffScrollbars>,
     focus: FocusHandle,
     selection: TextSelectionHandle,
     geometry: Rc<RefCell<SelectionGeometry>>,
@@ -383,6 +384,9 @@ impl DiffState {
             cx,
         );
         let files = files.into_iter().collect::<Vec<_>>();
+        let list = ListState::new(0, ListAlignment::Top, px(0.));
+        let horizontal_scroll = ScrollHandle::new();
+        let scrollbars = cx.new(|_| DiffScrollbars::new(list.clone(), horizontal_scroll.clone()));
         let mut state = Self {
             expanded: vec![Vec::new(); files.len()],
             presentations: vec![None; files.len()],
@@ -395,11 +399,12 @@ impl DiffState {
             collapsed: HashSet::new(),
             resolutions: HashMap::new(),
             file_rows: Vec::new(),
-            header_rows: Vec::new(),
+            header_rows: Rc::default(),
             rows: Rc::default(),
             change_rows: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(0.)),
-            horizontal_scroll: ScrollHandle::new(),
+            list,
+            horizontal_scroll,
+            scrollbars,
             focus,
             selection,
             geometry,
@@ -676,6 +681,12 @@ impl DiffState {
     pub(crate) fn selection(&self) -> &TextSelectionHandle {
         &self.selection
     }
+    pub(crate) fn scrollbars(&self) -> &Entity<DiffScrollbars> {
+        &self.scrollbars
+    }
+    pub(crate) fn header_rows(&self) -> &Rc<Vec<usize>> {
+        &self.header_rows
+    }
     pub(crate) fn geometry(&self) -> &Rc<RefCell<SelectionGeometry>> {
         &self.geometry
     }
@@ -693,6 +704,10 @@ impl DiffState {
     pub(crate) fn set_content_width(&mut self, width: Pixels) {
         self.content_width = width;
     }
+    pub(crate) fn needs_record_paint(&self, viewport: Size<Pixels>, painted_width: Pixels) -> bool {
+        painted_width > self.content_width || self.viewport != viewport
+    }
+
     /// Records the painted body size and widest painted row. Returns whether
     /// either changed, so the frame must be laid out again.
     pub(crate) fn record_paint(&mut self, viewport: Size<Pixels>, painted_width: Pixels) -> bool {
@@ -971,6 +986,15 @@ impl DiffState {
 
     pub(crate) fn sticky_header_height(&self) -> &Rc<Cell<Pixels>> {
         &self.sticky_header_height
+    }
+
+    pub(crate) fn needs_visible_file_update(&self, settling: bool) -> bool {
+        let top = self.list.logical_scroll_top();
+        let focus_changes = self.search_focus.as_ref().is_some_and(|focus| match focus.top {
+            None => !settling,
+            Some(focused) => focused != top,
+        });
+        focus_changes || self.visible_file() != self.visible_file.as_ref()
     }
 
     pub(crate) fn notify_visible_file(&mut self, settling: bool, cx: &mut Context<Self>) {
@@ -1255,9 +1279,17 @@ impl DiffState {
         })
     }
 
+    pub(crate) fn needs_window(&self, window: WindowId) -> bool {
+        self.window != Some(window)
+    }
+
     /// Records the window that renders this state, for clearing its text selection.
     pub(crate) fn set_window(&mut self, window: WindowId) {
         self.window = Some(window);
+    }
+
+    pub(crate) fn needs_layout(&self, key: &LayoutKey) -> bool {
+        self.layout.as_ref() != Some(key)
     }
 
     /// Updates width and row-height measurement when fonts or layout change.
@@ -1269,10 +1301,29 @@ impl DiffState {
         if self.layout.is_some() {
             self.list.remeasure();
         }
+        self.geometry.borrow_mut().clear();
         self.layout = Some(key);
         self.row_height = Some(row_height);
         self.apply_row_height_hint();
         true
+    }
+
+    pub(crate) fn needs_annotations_sync(&self, annotations: &[DiffAnnotation]) -> bool {
+        if annotations.is_empty() && self.annotations.is_empty() {
+            return false;
+        }
+        if annotations.len() != self.annotations.len() {
+            return true;
+        }
+        let mut seen = HashSet::with_capacity(annotations.len());
+        annotations.iter().any(|annotation| {
+            let key = (
+                annotation.position().cloned(),
+                annotation.path().clone(),
+                annotation.id().clone(),
+            );
+            !self.annotations.contains(&key) || !seen.insert(key)
+        })
     }
 
     /// Re-measures rows whose annotations were added, removed or replaced.
@@ -1519,11 +1570,13 @@ impl DiffState {
         let rows = self.project_rows();
         self.file_rows = source_rows(&self.files, &rows);
         self.change_rows = changed_groups(&rows);
-        self.header_rows = rows
-            .iter()
-            .enumerate()
-            .filter_map(|(ix, row)| matches!(row, DisplayRow::File(_)).then_some(ix))
-            .collect();
+        self.header_rows = Rc::new(
+            rows.iter()
+                .enumerate()
+                .filter_map(|(ix, row)| matches!(row, DisplayRow::File(_)).then_some(ix))
+                .collect(),
+        );
+        self.geometry.borrow_mut().clear();
         if reset {
             self.list.reset(rows.len());
         } else {
@@ -1732,6 +1785,11 @@ impl DiffState {
     /// measures only the rows rendered so far, and scrolling stops once the
     /// last of them reaches the bottom of the viewport. Call this after the
     /// list's prepaint, so the hint is back before the next wheel event.
+    pub(crate) fn needs_row_height_hint(&self) -> bool {
+        let width = self.list.viewport_bounds().size.width;
+        self.row_height.is_some() && self.hinted_width != Some(width)
+    }
+
     pub(crate) fn keep_row_height_hint(&mut self) -> bool {
         let width = self.list.viewport_bounds().size.width;
         if self.row_height.is_none() || self.hinted_width == Some(width) {
@@ -1756,6 +1814,11 @@ impl DiffState {
         self.presentation_generation += 1;
         self.preparing = None;
         self._presentation = Task::ready(());
+    }
+
+    pub(crate) fn needs_presentation(&self) -> bool {
+        self.preparing != Some(self.presentation_generation)
+            && self.presentations.iter().any(Option::is_none)
     }
 
     /// Prepares syntax and inline emphasis for files that lack it, one file at

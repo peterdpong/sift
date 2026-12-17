@@ -24,7 +24,7 @@ pub(super) const PR_CARD_LINK_INSET: f32 = 4.;
 
 const PR_CARD_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
-#[derive(IntoElement)]
+#[derive(gpui_kit::IntoElement)]
 pub(super) struct PrDescription {
     pub(super) id: SharedString,
     pub(super) pull_request: PullRequest,
