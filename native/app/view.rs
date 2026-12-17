@@ -2,55 +2,15 @@ use super::*;
 use super::branch_popover::BranchForm;
 use super::controls::*;
 use super::popover::*;
+use super::sidebar::SIDEBAR_WIDTH;
 use crate::theme::*;
 use gpui_kit::{
     assets::IconName,
-    base::{Button as BaseButton, Popover, motion},
-    component::Icon,
+    base::{Popover, motion},
 };
 
-pub(super) const SIDEBAR_WIDTH: f32 = 225.;
-
-fn sidebar_item(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    icon: impl IntoElement,
-) -> BaseButton {
-    let label = label.into();
-    BaseButton::new(id)
-        .h_full()
-        .flex_1()
-        .flex_shrink_1()
-        .min_w_0()
-        .px_2()
-        .justify_start()
-        .gap_2()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgba(0x00000000))
-        .focus_visible(|d| d.border_color(rgb(palette().focus)))
-        .styles(|styles| styles.disabled(|d| d.opacity(0.5)))
-        .accessibility_label(label.clone())
-        .child(icon)
-        .child(div().flex_1().min_w_0().truncate().child(label))
-}
-
-fn sidebar_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
-    row()
-        .id(id)
-        .h(px(LIST_ROW_HEIGHT))
-        .flex_shrink_0()
-        .gap(px(UI_SPACING))
-        .pr(px(UI_SPACING))
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgba(0x00000000))
-        .when(selected, selected_surface)
-        .hover(move |d| if selected { d } else { d.bg(rgb(palette().hover)) })
-}
-
 impl Sift {
-    fn render_branch_popover(
+    pub(super) fn render_branch_popover(
         &self,
         repo: &str,
         project_name: &str,
@@ -94,9 +54,9 @@ impl Sift {
                 });
             })
             .trigger(
-                icon_button(
+                icon_pill_button(
                     SharedString::from(id.clone()),
-                    format!("Open a branch or PR in {project_name}"),
+                    format!("Open branch or PR in {project_name}"),
                     IconName::Plus,
                 )
                 .selected(requested)
@@ -109,217 +69,6 @@ impl Sift {
 
         animated.render(base, content).into_any_element()
     }
-
-    fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mut projects = column().gap_1();
-
-        for project in self.workspace.projects.clone() {
-            let repo = project.repo.clone();
-            let collapse_repo = repo.clone();
-            let remove_repo = repo.clone();
-            let hover_group = SharedString::from(format!("project-row-{repo}"));
-            let active = self
-                .workspace
-                .active_tab()
-                .is_some_and(|tab| tab.request.repo == repo);
-            let branch_popover_open = self
-                .branch_popover
-                .form
-                .as_ref()
-                .is_some_and(|form| form.request.repo == repo);
-            let collapsed = project.collapsed;
-
-            let mut group = column().gap(px(2.)).child(
-                sidebar_row(hover_group.clone(), false)
-                    .debug_selector({
-                        let id = hover_group.to_string();
-                        move || id.clone()
-                    })
-                    .group(hover_group.clone())
-                    .child(
-                        sidebar_item(
-                            SharedString::from(format!("project-{repo}")),
-                            project.name.clone(),
-                            FolderIcon {
-                                id: repo.clone().into(),
-                                expanded: !collapsed,
-                            },
-                        )
-                        .font_weight(FontWeight::MEDIUM)
-                        .aria_expanded(!collapsed)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.workspace_action(
-                                json!({ "type": "collapseProject", "repo": collapse_repo, "collapsed": !collapsed }),
-                                false, window, cx,
-                            )
-                        })),
-                    )
-                    .child(
-                        icon_actions()
-                            .when(!branch_popover_open, |d| {
-                                d.invisible().group_hover(hover_group, |d| d.visible())
-                            })
-                            .child(
-                                icon_button(
-                                    SharedString::from(format!("remove-{repo}")),
-                                    format!("Remove {} from sidebar", project.name),
-                                    IconName::Close,
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.workspace_action(
-                                        json!({ "type": "removeProject", "repo": remove_repo }),
-                                        active, window, cx,
-                                    )
-                                })),
-                            )
-                            .child(
-                                self.render_branch_popover(&repo, &project.name, window, cx),
-                            ),
-                    ),
-            );
-
-            if !collapsed {
-                for tab in project.tabs {
-                    let working_tree = tab.kind == crate::workspace_state::TabKind::Current;
-                    let id = tab.id.clone();
-                    let close = id.clone();
-                    let active = self.workspace.active_tab_id.as_ref() == Some(&tab.id);
-                    let request = tab.request.clone();
-                    let file = tab.file.clone();
-                    let hover_group = SharedString::from(format!("review-row-{id}"));
-
-                    group = group.child(
-                        sidebar_row(hover_group.clone(), active)
-                            .group(hover_group.clone())
-                            .pl(px(16.))
-                            .child(
-                                sidebar_item(
-                                    SharedString::from(format!("tab-{id}")),
-                                    tab.label.clone(),
-                                    Icon::new(if working_tree {
-                                        IconName::MonitorDot
-                                    } else {
-                                        IconName::GitBranch
-                                    })
-                                    .size(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(palette().muted)),
-                                )
-                                .aria_selected(active)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.load_review(request.clone(), file.clone(), window, cx)
-                                    },
-                                )),
-                            )
-                            .when(!working_tree, |row| {
-                                row.child(
-                                    icon_button(
-                                        SharedString::from(format!("close-{id}")),
-                                        format!("Close {}", tab.label),
-                                        IconName::Close,
-                                    )
-                                    .invisible()
-                                    .group_hover(hover_group, |button| button.visible())
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.workspace_action(
-                                                json!({ "type": "closeTab", "id": close }),
-                                                active,
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                                )
-                            }),
-                    );
-                }
-            }
-
-            projects = projects.child(group);
-        }
-
-        column()
-            .id("project-sidebar")
-            .debug_selector(|| "project-sidebar".into())
-            .relative()
-            .track_focus(&self.sidebar_focus)
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .bg(rgb(palette().panel))
-            .border_r_1()
-            .border_color(rgb(palette().border))
-            .when(self.workspace.projects.is_empty(), |d| {
-                d.child(
-                    div().absolute().inset_0().child(
-                        empty_state_action(
-                            div()
-                                .debug_selector(|| "sidebar-empty-label".into())
-                                .child("No repositories"),
-                            div().h(px(HEADER_PILL_HEIGHT)),
-                        )
-                        .debug_selector(|| "sidebar-empty".into()),
-                    ),
-                )
-                .child(div().flex_1())
-            })
-            .child(
-                row()
-                    .h(px(HEADER_PILL_HEIGHT + UI_SPACING * 2.))
-                    .flex_shrink_0()
-                    .pl(px(UI_SPACING + 8.))
-                    .pr(px(UI_SPACING))
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(12.))
-                            .text_color(rgb(palette().muted))
-                            .child("Repos"),
-                    )
-                    .child(
-                        shortcut_icon_button(
-                            "add-project",
-                            "Open repository",
-                            IconName::Plus,
-                            &OpenProject,
-                            "Sift",
-                        )
-                        .debug_selector(|| "add-project".into())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
-                            ),
-                    ),
-            )
-            .when(!self.workspace.projects.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("projects")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(px(UI_SPACING))
-                        .pb(px(UI_SPACING))
-                        .child(projects),
-                )
-            })
-            .child(
-                row()
-                    .id("sidebar-footer")
-                    .debug_selector(|| "sidebar-footer".into())
-                    .h(px(HEADER_PILL_HEIGHT + UI_SPACING * 2.))
-                    .flex_shrink_0()
-                    .px(px(UI_SPACING))
-                    .justify_end()
-                    .border_t_1()
-                    .border_color(rgb(palette().border))
-                    .child(self.settings_button(cx)),
-            )
-            .into_any_element()
-    }
-
 }
 
 impl Render for Sift {
@@ -530,6 +279,8 @@ impl Render for Sift {
                 )
             })
             .children(self.command_palette(window, cx))
+            .children(self.queue_hover_card(window, cx))
+            .children(self.row_action_menu(window, cx))
     }
 }
 
@@ -584,10 +335,13 @@ mod tests {
         let file_list = cx.new(|cx| FileList::new(window, cx));
         file_list.update(cx, |list, cx| list.set_review("", &files, window, cx));
         let diff = cx.new(DiffView::new);
-        let subscriptions = Sift::subscribe_to_views(&file_list, &diff, window, cx);
+        let mut subscriptions = Sift::subscribe_to_views(&file_list, &diff, window, cx);
+        let (queue, queue_sub) = super::ReviewQueueState::new(window, cx);
+        subscriptions.push(queue_sub);
         Sift {
             sidebar_collapsed: false,
             sidebar_focus: cx.focus_handle(),
+            queue,
             backend: None,
             workspace: WorkspaceState::default(),
             data_dir: Default::default(),
@@ -666,6 +420,7 @@ mod tests {
                 repo: "/test-repo".into(),
                 name: "test-repo".into(),
                 collapsed: false,
+                last_tab_id: None,
                 tabs: vec![
                     tab("current", TabKind::Current, "Working tree"),
                     tab("feature", TabKind::Branch, "feature-branch"),
@@ -812,6 +567,7 @@ mod tests {
                 repo: "/repo".into(),
                 name: "repo".into(),
                 collapsed: false,
+                last_tab_id: None,
                 tabs: Vec::new(),
             }];
             app
@@ -821,9 +577,6 @@ mod tests {
             cx.executor().advance_clock(MOTION_DURATION);
             draw(cx);
         };
-        draw(cx);
-        let row = cx.debug_bounds("project-row-/repo").unwrap();
-        cx.simulate_mouse_move(row.center(), None, Default::default());
         draw(cx);
         let plus = cx.debug_bounds("add-/repo").unwrap();
         assert!(cx.debug_bounds("review-popover").is_none());
@@ -1645,5 +1398,489 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds("confirm-merge").is_none());
         assert!(cx.debug_bounds("pr-merge-squash").is_some());
+    }
+
+    #[gpui::test]
+    fn review_queue_sidebar_filters_sections_and_shows_hover_cards(cx: &mut TestAppContext) {
+        use crate::model::{
+            LocalBranchItem, LocalQueue, PullRequestQueue, PullRequestQueueItem,
+            PullRequestQueueRole, WorkingTreeQueueItem,
+        };
+        use crate::workspace_state::Project;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            cx.set_reduce_motion(true);
+        });
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: None,
+                tabs: Vec::new(),
+            }];
+            app.queue.local.insert(
+                "/repo".into(),
+                LocalQueue {
+                    repo: "/repo".into(),
+                    default_base: "origin/main".into(),
+                    working_tree: WorkingTreeQueueItem {
+                        branch: "agent/queue".into(),
+                        sha: "1234567890abcdef".into(),
+                        changed_files: 2,
+                        staged_files: 1,
+                        unstaged_files: 1,
+                        untracked_files: 0,
+                        dirty: true,
+                    },
+                    branches: vec![
+                        LocalBranchItem {
+                            name: "main".into(),
+                            ref_name: "refs/heads/main".into(),
+                            sha: "0000000000000000".into(),
+                            is_default: true,
+                            ahead: 0,
+                            ..Default::default()
+                        },
+                        LocalBranchItem {
+                            name: "agent/queue".into(),
+                            ref_name: "refs/heads/agent/queue".into(),
+                            sha: "1234567890abcdef".into(),
+                            current: true,
+                            ahead: 3,
+                            subject: "Build sidebar queue".into(),
+                            author: "Agent".into(),
+                            updated_at: "2026-06-15T11:00:00Z".into(),
+                            ..Default::default()
+                        },
+                    ],
+                },
+            );
+            app.queue.pull_requests.insert(
+                "/repo".into(),
+                PullRequestQueue {
+                    repo: "/repo".into(),
+                    items: vec![
+                        PullRequestQueueItem {
+                            number: 42,
+                            title: "Add review queue sidebar".into(),
+                            body: "Shows PRs and local branches.".into(),
+                            url: "https://github.com/org/sift/pull/42".into(),
+                            author: "me".into(),
+                            state: "OPEN".into(),
+                            is_draft: false,
+                            head_ref_name: "agent/queue".into(),
+                            base_ref_name: "main".into(),
+                            updated_at: "2026-06-15T11:30:00Z".into(),
+                            additions: 120,
+                            deletions: 15,
+                            changed_files: 5,
+                            review_decision: Some("REVIEW_REQUIRED".into()),
+                            role: PullRequestQueueRole::Authored,
+                        },
+                        PullRequestQueueItem {
+                            number: 55,
+                            title: "Fix parser edge case".into(),
+                            body: String::new(),
+                            url: "https://github.com/org/sift/pull/55".into(),
+                            author: "teammate".into(),
+                            state: "OPEN".into(),
+                            is_draft: false,
+                            head_ref_name: "fix/parser".into(),
+                            base_ref_name: "main".into(),
+                            updated_at: "2026-06-15T10:00:00Z".into(),
+                            additions: 10,
+                            deletions: 2,
+                            changed_files: 1,
+                            review_decision: None,
+                            role: PullRequestQueueRole::ReviewRequested,
+                        },
+                    ],
+                    unavailable_reason: None,
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        assert!(cx.debug_bounds("repo-switcher-trigger").is_some());
+        assert!(cx.debug_bounds("queue-working-tree-row").is_some());
+        let pr42 = cx.debug_bounds("queue-pr-row-42").unwrap();
+        assert!(cx.debug_bounds("queue-pr-row-55").is_some());
+        assert!(cx.debug_bounds("queue-branch-row-0").is_some());
+        // Default branch with 0 commits ahead is hidden.
+        assert!(cx.debug_bounds("queue-branch-row-1").is_none());
+
+        // Hovering a PR row opens its rich metadata hover card to the right of the sidebar.
+        cx.simulate_mouse_move(pr42.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        draw(cx);
+        draw(cx);
+        let card = cx.debug_bounds("queue-pr-/repo-42-card").unwrap();
+        assert!(
+            (card.left() - px(super::SIDEBAR_WIDTH + crate::theme::UI_SPACING)).abs() <= px(0.5),
+            "hover card aligns with the header pills to the right of the sidebar: {pr42:?}, {card:?}"
+        );
+
+        // Moving directly to another row updates the shared hover card immediately
+        // (without waiting for the initial open delay) and moves it toward the new row.
+        let pr55 = cx.debug_bounds("queue-pr-row-55").unwrap();
+        cx.simulate_mouse_move(pr55.center(), None, Default::default());
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(cx.debug_bounds("queue-pr-/repo-42-card").is_none());
+        let next_card = cx.debug_bounds("queue-pr-/repo-55-card").unwrap();
+        assert_eq!(next_card.left(), card.left());
+        assert!(next_card.top() > card.top());
+
+        // Filtering narrows to only sections with matching items.
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.queue
+                    .filter_input
+                    .update(cx, |input, cx| input.set_value("parser", window, cx));
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("section-pull-requests").is_some());
+        assert!(cx.debug_bounds("section-local-branches").is_none());
+        assert!(cx.debug_bounds("queue-pr-row-42").is_none());
+        assert!(cx.debug_bounds("queue-pr-row-55").is_some());
+        assert!(cx.debug_bounds("queue-branch-row-0").is_none());
+
+        // A query matching nothing hides all sections and shows a single global empty message.
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.queue
+                    .filter_input
+                    .update(cx, |input, cx| input.set_value("does-not-exist", window, cx));
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("section-pull-requests").is_none());
+        assert!(cx.debug_bounds("section-local-branches").is_none());
+        assert!(cx.debug_bounds("queue-working-tree-row").is_none());
+        assert!(cx.debug_bounds("queue-status-message").is_some());
+    }
+
+    #[gpui::test]
+    fn repo_switcher_opens_and_lists_projects(cx: &mut TestAppContext) {
+        use crate::workspace_state::Project;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            cx.set_reduce_motion(true);
+        });
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.workspace.projects = vec![
+                Project {
+                    repo: "/first".into(),
+                    name: "first".into(),
+                    collapsed: false,
+                    last_tab_id: None,
+                    tabs: Vec::new(),
+                },
+                Project {
+                    repo: "/second".into(),
+                    name: "second".into(),
+                    collapsed: false,
+                    last_tab_id: None,
+                    tabs: Vec::new(),
+                },
+            ];
+            app
+        });
+
+        draw(cx);
+        let trigger = cx.debug_bounds("repo-switcher-trigger").unwrap();
+        assert!(cx.debug_bounds("repo-switcher-menu").is_none());
+
+        cx.simulate_click(trigger.center(), Default::default());
+        draw(cx);
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).queue.repo_switcher_open));
+        let menu = cx.debug_bounds("repo-switcher-menu").unwrap();
+        let plus = cx.debug_bounds("add-/first").unwrap();
+        let first_repo = cx.debug_bounds("switcher-repo-/first").unwrap();
+        let open_repo = cx.debug_bounds("switcher-open-repo").unwrap();
+        assert_eq!(menu.left(), trigger.left(), "align the menu with its trigger");
+        assert_eq!(menu.right(), plus.right(), "align the menu with the sidebar header");
+        assert!(menu.top() >= trigger.bottom());
+        assert!(
+            trigger.size.width > px(150.),
+            "repo switcher trigger fills the sidebar header: {trigger:?}"
+        );
+        for item in [first_repo, open_repo] {
+            assert_eq!(
+                item.size.height,
+                px(super::HEADER_PILL_HEIGHT),
+                "repo switcher rows match pill button height"
+            );
+            assert_eq!(
+                item.left() - menu.left(),
+                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                "inset repo switcher rows by the dropdown padding plus border"
+            );
+            assert_eq!(
+                menu.right() - item.right(),
+                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                "inset repo switcher rows symmetrically on the right"
+            );
+        }
+
+        // Hovering a repo row reveals its three-dot button; clicking it opens
+        // the repo action menu while keeping the repo switcher visible underneath.
+        cx.simulate_mouse_move(first_repo.center(), None, Default::default());
+        draw(cx);
+        let repo_more = cx.debug_bounds("repo-actions-/first").unwrap();
+        cx.simulate_click(repo_more.center(), Default::default());
+        draw(cx);
+        let row_menu = cx.debug_bounds("row-action-menu").unwrap();
+        let copy_path = cx.debug_bounds("row-action-copy-repo-path").unwrap();
+        let remove_repo = cx.debug_bounds("row-action-remove-repo").unwrap();
+        assert!(cx.debug_bounds("row-action-fetch-repo").is_some());
+        assert!(cx.update(|_, cx| view.read(cx).queue.repo_switcher_open));
+        for item in [copy_path, remove_repo] {
+            assert_eq!(item.size.height, px(super::HEADER_PILL_HEIGHT));
+            assert_eq!(
+                item.left() - row_menu.left(),
+                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            );
+            assert_eq!(
+                row_menu.right() - item.right(),
+                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            );
+        }
+
+        // Clicking outside dismisses only the repo action menu first.
+        cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("row-action-menu").is_none());
+        assert!(cx.update(|_, cx| view.read(cx).queue.repo_switcher_open));
+
+        // Right-clicking a repo row opens the same menu and Copy path closes both.
+        cx.simulate_mouse_down(first_repo.center(), gpui_kit::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(first_repo.center(), gpui_kit::MouseButton::Right, Default::default());
+        draw(cx);
+        let copy_path = cx.debug_bounds("row-action-copy-repo-path").unwrap();
+        cx.simulate_click(copy_path.center(), Default::default());
+        draw(cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()),
+            Some("/first".into())
+        );
+        assert!(cx.debug_bounds("row-action-menu").is_none());
+        assert!(cx.update(|_, cx| !view.read(cx).queue.repo_switcher_open));
+    }
+
+    #[gpui::test]
+    fn sidebar_row_menus_open_via_three_dots_and_right_click(cx: &mut TestAppContext) {
+        use crate::model::{
+            LocalBranchItem, LocalQueue, PullRequestQueue, PullRequestQueueItem,
+            PullRequestQueueRole, WorkingTreeQueueItem,
+        };
+        use crate::workspace_state::Project;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            cx.set_reduce_motion(true);
+        });
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: None,
+                tabs: Vec::new(),
+            }];
+            app.queue.local.insert(
+                "/repo".into(),
+                LocalQueue {
+                    repo: "/repo".into(),
+                    default_base: "origin/main".into(),
+                    working_tree: WorkingTreeQueueItem {
+                        branch: "checked-out".into(),
+                        sha: "1111111111111111".into(),
+                        ..Default::default()
+                    },
+                    branches: vec![
+                        LocalBranchItem {
+                            name: "feature/deletable".into(),
+                            ref_name: "refs/heads/feature/deletable".into(),
+                            sha: "2222222222222222".into(),
+                            current: false,
+                            ahead: 2,
+                            ..Default::default()
+                        },
+                        LocalBranchItem {
+                            name: "checked-out".into(),
+                            ref_name: "refs/heads/checked-out".into(),
+                            sha: "1111111111111111".into(),
+                            current: true,
+                            ahead: 1,
+                            ..Default::default()
+                        },
+                    ],
+                },
+            );
+            app.queue.pull_requests.insert(
+                "/repo".into(),
+                PullRequestQueue {
+                    repo: "/repo".into(),
+                    items: vec![PullRequestQueueItem {
+                        number: 42,
+                        title: "Add review queue".into(),
+                        body: String::new(),
+                        url: "https://github.com/org/repo/pull/42".into(),
+                        author: "alice".into(),
+                        state: "OPEN".into(),
+                        is_draft: false,
+                        head_ref_name: "feature/queue".into(),
+                        base_ref_name: "main".into(),
+                        updated_at: "2026-06-15T11:00:00Z".into(),
+                        additions: 10,
+                        deletions: 2,
+                        changed_files: 1,
+                        review_decision: None,
+                        role: PullRequestQueueRole::Authored,
+                    }],
+                    unavailable_reason: None,
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        // Hovering a non-current local branch reveals its three-dot button;
+        // clicking it opens the menu and allows entering/cancelling delete confirmation.
+        let deletable_row = cx.debug_bounds("queue-branch-row-0").unwrap();
+        cx.simulate_mouse_move(deletable_row.center(), None, Default::default());
+        draw(cx);
+        let branch_more = cx.debug_bounds("queue-branch-actions-0").unwrap();
+        cx.simulate_click(branch_more.center(), Default::default());
+        draw(cx);
+        let menu = cx.debug_bounds("row-action-menu").unwrap();
+        let delete_btn = cx.debug_bounds("row-action-delete-branch").unwrap();
+        assert_eq!(delete_btn.size.height, px(super::HEADER_PILL_HEIGHT));
+        assert_eq!(
+            delete_btn.left() - menu.left(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+        );
+        assert_eq!(
+            menu.right() - delete_btn.right(),
+            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+        );
+
+        cx.simulate_click(delete_btn.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("confirm-row-action").is_some());
+        let cancel_btn = cx.debug_bounds("cancel-row-action").unwrap();
+        cx.simulate_click(cancel_btn.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("row-action-delete-branch").is_some());
+
+        // Dismiss via click outside, then verify checked-out branch cannot enter delete confirm.
+        cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("row-action-menu").is_none());
+
+        let current_row = cx.debug_bounds("queue-branch-row-1").unwrap();
+        cx.simulate_mouse_down(current_row.center(), gpui_kit::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(current_row.center(), gpui_kit::MouseButton::Right, Default::default());
+        draw(cx);
+        let disabled_delete = cx.debug_bounds("row-action-delete-branch").unwrap();
+        cx.simulate_click(disabled_delete.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("confirm-row-action").is_none());
+
+        // Right-clicking a PR row shows PR actions and copies the branch name.
+        cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
+        draw(cx);
+        let pr_row = cx.debug_bounds("queue-pr-row-42").unwrap();
+        cx.simulate_mouse_down(pr_row.center(), gpui_kit::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(pr_row.center(), gpui_kit::MouseButton::Right, Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("row-action-open-pr").is_some());
+        assert!(cx.debug_bounds("row-action-copy-pr-url").is_some());
+        assert!(cx.debug_bounds("row-action-pr-draft-toggle").is_some());
+        let copy_branch = cx.debug_bounds("row-action-copy-branch").unwrap();
+        cx.simulate_click(copy_branch.center(), Default::default());
+        draw(cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()),
+            Some("feature/queue".into())
+        );
+        assert!(cx.debug_bounds("row-action-menu").is_none());
+        assert!(cx.update(|_, cx| view.read(cx).queue.row_menu.is_none()));
+    }
+
+    #[gpui::test]
+    fn review_queue_list_virtualizes_large_branch_lists(cx: &mut TestAppContext) {
+        use crate::model::{LocalBranchItem, LocalQueue, WorkingTreeQueueItem};
+        use crate::workspace_state::Project;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: None,
+                tabs: Vec::new(),
+            }];
+            let branches = (0..500)
+                .map(|i| LocalBranchItem {
+                    name: format!("agent/branch-{i:03}"),
+                    ref_name: format!("refs/heads/agent/branch-{i:03}"),
+                    sha: format!("{i:040x}"),
+                    ahead: 1,
+                    ..Default::default()
+                })
+                .collect();
+            app.queue.local.insert(
+                "/repo".into(),
+                LocalQueue {
+                    repo: "/repo".into(),
+                    default_base: "origin/main".into(),
+                    working_tree: WorkingTreeQueueItem {
+                        branch: "main".into(),
+                        sha: "0000000000000000".into(),
+                        ..Default::default()
+                    },
+                    branches,
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        cx.update(|_, cx| {
+            let rendered = *view.read(cx).queue.rows_rendered.borrow();
+            assert!(
+                rendered > 0 && rendered < 100,
+                "expected viewport-only rendering for 500 branches, rendered {rendered}"
+            );
+        });
     }
 }

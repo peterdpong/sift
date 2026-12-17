@@ -76,10 +76,19 @@ pub(super) fn pr_draft_toggle(is_draft: bool) -> (&'static str, IconName, &'stat
 impl Sift {
     pub(super) fn apply_updated_pull_request(
         &mut self,
-        _repo: &str,
+        repo: &str,
         key: Option<&str>,
         updated: PullRequest,
     ) {
+        if let Some(queue) = self.queue.pull_requests.get_mut(repo)
+            && let Some(item) = queue
+                .items
+                .iter_mut()
+                .find(|item| item.number == updated.number)
+        {
+            item.is_draft = updated.is_draft;
+            item.state = updated.state.clone();
+        }
         if let Some(key) = key {
             self.pull_requests.insert(key.to_owned(), updated.clone());
             if let Some(review) = self.review.as_mut().filter(|r| r.key == key) {

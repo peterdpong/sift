@@ -3,7 +3,7 @@ use super::branch_comparison::branch_comparison;
 use super::controls::*;
 use super::popover::*;
 use super::pr_actions::pr_status_style;
-use super::view::SIDEBAR_WIDTH;
+use super::sidebar::SIDEBAR_WIDTH;
 use crate::model::PullRequest;
 use crate::theme::*;
 use gpui_kit::{

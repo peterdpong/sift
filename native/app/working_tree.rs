@@ -49,11 +49,7 @@ impl Sift {
             .iter()
             .map(|project| project.repo.clone())
             .collect();
-        let active_repo = self
-            .review
-            .as_ref()
-            .filter(|review| review.request.mode.as_deref() == Some("working"))
-            .map(|review| review.request.repo.clone());
+        let active_repo = self.workspace.active_repo().map(str::to_owned);
         self.working_tree_poll_inflight = true;
 
         self.rpc_quiet(
@@ -80,25 +76,44 @@ impl Sift {
     ) {
         let mut changed = false;
         let mut refresh = None;
+        let mut refresh_queue_repo = None;
         for state in states.into_iter().flatten() {
-            changed |= self
+            let checkout_changed = self
                 .workspace
                 .update_checkout(&state.repo, &state.branch, &state.sha);
+            changed |= checkout_changed;
 
-            if active_repo == Some(state.repo.as_str())
-                && self
-                    .review
-                    .as_ref()
-                    .is_some_and(|review| review.request.repo == state.repo)
-                && self.working_tree_revisions.get(&state.repo) != Some(&state.revision)
-            {
-                refresh = Some(state);
+            if active_repo == Some(state.repo.as_str()) {
+                let revision_changed =
+                    self.working_tree_revisions.get(&state.repo) != Some(&state.revision);
+                if checkout_changed || revision_changed {
+                    refresh_queue_repo = Some(state.repo.clone());
+                }
+                if revision_changed {
+                    if self
+                        .review
+                        .as_ref()
+                        .is_some_and(|review| {
+                            review.request.repo == state.repo
+                                && review.request.mode.as_deref() == Some("working")
+                        })
+                    {
+                        refresh = Some(state);
+                    } else {
+                        self.working_tree_revisions
+                            .insert(state.repo, state.revision);
+                    }
+                }
             }
         }
 
         if changed {
             self.save_workspace();
             cx.notify();
+        }
+
+        if let Some(repo) = refresh_queue_repo {
+            self.load_local_queue(repo, window, cx);
         }
 
         if let Some(state) = refresh
