@@ -389,15 +389,19 @@ impl Element for CodeText {
                 ));
             }
         }
-        let layers = layers
+        let layers: Vec<_> = layers
             .into_iter()
             .filter_map(|(range, style)| {
                 clip_highlight(range, &self.range).map(|range| (range, style))
             })
             .collect();
         let text = line.chunk_text(&self.range);
-        self.styled_text =
-            Some(StyledText::new(text).with_highlights(merge_highlights(self.range.len(), layers)));
+        let styled = if layers.is_empty() {
+            StyledText::new(text)
+        } else {
+            StyledText::new(text).with_highlights(merge_highlights(self.range.len(), layers))
+        };
+        self.styled_text = Some(styled);
         self.styled_text
             .as_mut()
             .unwrap()
@@ -454,6 +458,20 @@ pub(crate) fn merge_highlights(
     len: usize,
     layers: Vec<(Range<usize>, HighlightStyle)>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
+    if len == 0 || layers.is_empty() {
+        return Vec::new();
+    }
+    // Fast path for non-overlapping, sorted syntax spans (the common case on
+    // unchanged lines without search/selection/inline overlays).
+    let mut prev_end = 0;
+    let fast = layers.iter().all(|(range, _)| {
+        let ok = range.start >= prev_end && range.start < range.end && range.end <= len;
+        prev_end = range.end;
+        ok
+    });
+    if fast {
+        return layers;
+    }
     // Sweep range edges while retaining precedence separately for each field.
     // Syntax token counts can grow with a line; never rescan all layers per edge.
     let mut events = Vec::with_capacity(layers.len() * 2 + 2);

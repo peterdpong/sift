@@ -534,7 +534,7 @@ fn render_diff(
     let rem = window.rem_size();
     let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
     let font_family = cx.theme().mono_font_family.clone();
-    let row_height = font_size * 1.6;
+    let row_height = px(f32::from(font_size * 1.6).round());
     let soft_wrap = props.soft_wrap;
     let (digits, mode, needs_update) = {
         let state = state.read(cx);
@@ -600,8 +600,8 @@ fn render_diff(
     let content_width = state_ref.content_width();
     let on_add_annotation = props.on_add_annotation.clone();
     let code = Rc::new(CodePresentation {
-        files: state_ref.files().to_vec(),
-        presentations: state_ref.presentations().to_vec(),
+        files: state_ref.files_shared().clone(),
+        presentations: state_ref.presentations_shared().clone(),
         mode,
         font_size,
         row_height,
@@ -891,8 +891,8 @@ fn body_focused(state: &DiffState, window: &Window, cx: &mut Context<DiffState>)
 }
 
 struct CodePresentation {
-    files: Vec<DiffFile>,
-    presentations: Vec<Option<Arc<FilePresentation>>>,
+    files: Rc<Vec<DiffFile>>,
+    presentations: Rc<Vec<Option<Arc<FilePresentation>>>>,
     mode: DiffMode,
     font_size: Pixels,
     row_height: Pixels,

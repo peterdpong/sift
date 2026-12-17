@@ -246,7 +246,7 @@ pub struct DiffScrollPosition {
 /// owns the patch and chooses when to install new files. Syntax and inline
 /// emphasis are prepared on a background thread and appear once ready.
 pub struct DiffState {
-    files: Vec<DiffFile>,
+    files: Rc<Vec<DiffFile>>,
     /// Each path's index in `files`; the first file wins a duplicated path.
     file_ixs: HashMap<SharedString, usize>,
     mode: DiffMode,
@@ -271,7 +271,7 @@ pub struct DiffState {
     selection_cursor: Option<DiffLinePosition>,
     selecting: bool,
     presentation_options: PresentationOptions,
-    presentations: Vec<Option<Arc<FilePresentation>>>,
+    presentations: Rc<Vec<Option<Arc<FilePresentation>>>>,
     viewport: Size<Pixels>,
     visible_file: Option<SharedString>,
     layout: Option<LayoutKey>,
@@ -383,13 +383,13 @@ impl DiffState {
             },
             cx,
         );
-        let files = files.into_iter().collect::<Vec<_>>();
-        let list = ListState::new(0, ListAlignment::Top, px(0.));
+        let files = Rc::new(files.into_iter().collect::<Vec<_>>());
+        let list = ListState::new(0, ListAlignment::Top, px(200.));
         let horizontal_scroll = ScrollHandle::new();
         let scrollbars = cx.new(|_| DiffScrollbars::new(list.clone(), horizontal_scroll.clone()));
         let mut state = Self {
             expanded: vec![Vec::new(); files.len()],
-            presentations: vec![None; files.len()],
+            presentations: Rc::new(vec![None; files.len()]),
             file_ixs: file_ixs(&files),
             files,
             mode: DiffMode::Unified,
@@ -690,6 +690,12 @@ impl DiffState {
     pub(crate) fn geometry(&self) -> &Rc<RefCell<SelectionGeometry>> {
         &self.geometry
     }
+    pub(crate) fn files_shared(&self) -> &Rc<Vec<DiffFile>> {
+        &self.files
+    }
+    pub(crate) fn presentations_shared(&self) -> &Rc<Vec<Option<Arc<FilePresentation>>>> {
+        &self.presentations
+    }
     pub(crate) fn presentations(&self) -> &[Option<Arc<FilePresentation>>] {
         &self.presentations
     }
@@ -728,7 +734,7 @@ impl DiffState {
         {
             TextSelection::clear_for_window(window, cx);
         }
-        self.files = files.into_iter().collect();
+        self.files = Rc::new(files.into_iter().collect());
         self.file_ixs = file_ixs(&self.files);
         self.collapsed
             .retain(|path| self.file_ixs.contains_key(path));
@@ -758,9 +764,9 @@ impl DiffState {
         };
         let position = self.scroll_position();
         self.resolutions.retain(|(path, _), _| path != file.path());
-        self.files[ix] = file;
+        Rc::make_mut(&mut self.files)[ix] = file;
         self.expanded[ix].clear();
-        self.presentations[ix] = None;
+        Rc::make_mut(&mut self.presentations)[ix] = None;
         // Cancel stale preparation, retaining completed work for other files.
         self.presentation_generation += 1;
         self.preparing = None;
@@ -801,7 +807,7 @@ impl DiffState {
 
     /// Reveals all unchanged source while preserving the configured context count.
     pub fn expand_unchanged(&mut self, cx: &mut Context<Self>) {
-        for (expanded, file) in self.expanded.iter_mut().zip(&self.files) {
+        for (expanded, file) in self.expanded.iter_mut().zip(self.files.iter()) {
             *expanded = vec![0..file.pairs().len()];
         }
         self.rebuild_at_anchor();
@@ -1810,7 +1816,7 @@ impl DiffState {
 
     /// Discards prepared emphasis after files or options change.
     fn reset_presentation(&mut self) {
-        self.presentations = vec![None; self.files.len()];
+        self.presentations = Rc::new(vec![None; self.files.len()]);
         self.presentation_generation += 1;
         self.preparing = None;
         self._presentation = Task::ready(());
@@ -1860,7 +1866,7 @@ impl DiffState {
                     if state.presentation_generation != generation {
                         return false;
                     }
-                    if let Some(slot) = state.presentations.get_mut(ix) {
+                    if let Some(slot) = Rc::make_mut(&mut state.presentations).get_mut(ix) {
                         *slot = Some(Arc::new(presentation));
                     }
                     cx.notify();

@@ -180,3 +180,27 @@ fn native_word_selection_crosses_render_chunks_and_respects_unicode_and_flank_bo
     assert_eq!(word_range(text, 7), Some(7..10));
     assert_eq!(word_range(text, text.len()), None);
 }
+
+#[test]
+fn non_overlapping_sorted_highlights_bypass_the_sweep_unchanged() {
+    let a = rgb(0x112233).into();
+    let b = rgb(0x445566).into();
+    let layers = vec![
+        (
+            1..3,
+            HighlightStyle {
+                color: Some(a),
+                ..Default::default()
+            },
+        ),
+        (
+            5..9,
+            HighlightStyle {
+                color: Some(b),
+                ..Default::default()
+            },
+        ),
+    ];
+    assert_eq!(merge_highlights(10, layers.clone()), layers);
+    assert!(merge_highlights(10, Vec::new()).is_empty());
+}
