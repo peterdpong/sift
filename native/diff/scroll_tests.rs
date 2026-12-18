@@ -469,3 +469,122 @@ fn loading_a_file_above_the_viewport_keeps_the_reading_position(cx: &mut TestApp
         assert_eq!(state.selected_lines().unwrap().start(), 200);
     });
 }
+
+#[gpui::test]
+fn sticky_scrolling_reuses_cached_list_rows_and_keeps_selection_aligned(cx: &mut TestAppContext) {
+    cx.update(super::test_init);
+    let original = (0..LINES)
+        .map(|ix| format!("old_token_{ix}\n"))
+        .collect::<String>();
+    let modified = (0..LINES)
+        .map(|ix| format!("new_token_{ix}\n"))
+        .collect::<String>();
+    let state =
+        cx.new(|cx| DiffState::new([fixture::modified("long.txt", &original, &modified)], cx));
+    let (_, cx) = cx.add_window_view({
+        let state = state.clone();
+        move |window, cx| {
+            let host = cx.new(|_| StickyHost { state });
+            gpui_kit::component::Root::new(host, window, cx)
+        }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+
+    // Scroll several frames so gpui-fast promotes the list's scroll layer and
+    // fills its overscan, even with the sticky header and scrollbars active.
+    let wheel = |cx: &mut VisualTestContext, dy: f32| -> usize {
+        super::take_rendered_rows();
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(ScrollEvent {
+                    position: point(px(100.), px(120.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                    touch_phase: TouchPhase::Moved,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            _ = window.draw(cx);
+        });
+        super::take_rendered_rows()
+    };
+    for _ in 0..6 {
+        wheel(cx, -10.);
+    }
+
+    // Small scrolls inside the overscan should composite cached rows without
+    // re-rendering the viewport.
+    let rendered = wheel(cx, -5.);
+    assert!(
+        rendered <= 1,
+        "expected cached scroll layer to composite without re-rendering visible rows, got {rendered}"
+    );
+    let rendered = wheel(cx, -3.);
+    assert!(
+        rendered <= 1,
+        "expected varied scroll step to stay on cached scroll layer, got {rendered}"
+    );
+
+    // Sticky header still tracks the scrolled file.
+    assert!(
+        cx.debug_bounds("sticky-file-header").is_some(),
+        "sticky header stays visible while compositing"
+    );
+
+    // Selection geometry stays aligned with shifted cached rows after scroll.
+    let (start, end, expected_line) = cx.update(|_, cx| {
+        let state = state.read(cx);
+        let top = state.list().logical_scroll_top().item_ix + 3;
+        let bounds = state.list().bounds_for_item(top).expect("visible row");
+        let y = bounds.center().y;
+        let expected = match state.rows()[top] {
+            super::state::DisplayRow::Code {
+                file,
+                original,
+                modified,
+                ..
+            } => {
+                let (side, ix) = match (original, modified) {
+                    (_, Some(ix)) => (super::DiffSide::Modified, ix),
+                    (Some(ix), None) => (super::DiffSide::Original, ix),
+                    (None, None) => unreachable!(),
+                };
+                state.files()[file].lines(side)[ix].text().to_string()
+            }
+            ref other => panic!("expected code row, got {other:?}"),
+        };
+        (
+            point(bounds.left() + px(120.), y),
+            point(bounds.left() + px(220.), y),
+            expected,
+        )
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    draw(cx);
+    let selected = cx.update(|_, cx| state.read(cx).selected_text(cx));
+    assert!(
+        !selected.is_empty() && expected_line.contains(&selected),
+        "expected drag on cached scrolled row to select part of {expected_line:?}, got {selected:?}"
+    );
+    // Gutter drag line selection on the cached row also resolves line 5 ("old_token_4").
+    let line_hit = cx.update(|_, cx| {
+        state.read(cx).geometry().borrow().line_at(
+            start,
+            &super::DiffLinePosition::new("long.txt", super::DiffSide::Original, 1),
+            super::DiffMode::Unified,
+        )
+    });
+    assert_eq!(
+        line_hit,
+        Some(super::DiffLinePosition::new(
+            "long.txt",
+            super::DiffSide::Original,
+            5,
+        ))
+    );
+}

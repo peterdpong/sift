@@ -1,6 +1,7 @@
 use super::popover::{DROPDOWN_ITEM_PADDING, DROPDOWN_ITEM_RADIUS};
 use super::tooltip::TooltipExt as _;
 use crate::theme::*;
+use gpui_kit::IntoElement;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use gpui_kit::{

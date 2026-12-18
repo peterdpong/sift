@@ -459,74 +459,155 @@ impl Styled for Diff {
 impl RenderOnce for Diff {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.clone();
-        state.update(cx, |state, cx| render_diff(self, state, window, cx))
+        render_diff(self, state, window, cx)
     }
+}
+
+/// Renders the diff scrollbars in their own view so fade animations do not
+/// notify the list's owner view and bypass `gpui-fast` scroll layers.
+pub(crate) struct DiffScrollbars {
+    vertical: gpui::ListState,
+    horizontal: gpui::ScrollHandle,
+    has_rows: bool,
+    soft_wrap: bool,
+}
+
+impl DiffScrollbars {
+    pub(crate) fn new(vertical: gpui::ListState, horizontal: gpui::ScrollHandle) -> Self {
+        Self {
+            vertical,
+            horizontal,
+            has_rows: false,
+            soft_wrap: false,
+        }
+    }
+
+    fn needs_sync(&self, has_rows: bool, soft_wrap: bool) -> bool {
+        self.has_rows != has_rows || self.soft_wrap != soft_wrap
+    }
+
+    fn sync(&mut self, has_rows: bool, soft_wrap: bool, cx: &mut Context<Self>) {
+        if self.needs_sync(has_rows, soft_wrap) {
+            self.has_rows = has_rows;
+            self.soft_wrap = soft_wrap;
+            cx.notify();
+        }
+    }
+}
+
+impl gpui::Render for DiffScrollbars {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .when(self.has_rows, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::vertical(&self.vertical).viewport_from_layout()),
+                )
+                .when(!self.soft_wrap, |this| {
+                    this.child(Scrollbar::horizontal(&self.horizontal))
+                })
+            })
+    }
+}
+
+fn state_listener<E>(
+    state: &Entity<DiffState>,
+    handler: impl Fn(&mut DiffState, &E, &mut Window, &mut Context<DiffState>) + 'static,
+) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+    let state = state.clone();
+    move |event, window, cx| state.update(cx, |this, cx| handler(this, event, window, cx))
 }
 
 pub(crate) const DIFF_END_PADDING: f32 = 48.;
 
 fn render_diff(
     props: Diff,
-    state: &mut DiffState,
+    state: Entity<DiffState>,
     window: &mut Window,
-    cx: &mut Context<DiffState>,
+    cx: &mut App,
 ) -> AnyElement {
-    state.set_window(window.window_handle().window_id());
-    state.ensure_presentation(cx);
+    let window_id = window.window_handle().window_id();
     let rem = window.rem_size();
     let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
     let font_family = cx.theme().mono_font_family.clone();
     let row_height = font_size * 1.6;
-    let digits = state
-        .files()
-        .iter()
-        .map(|file| file.line_number_digits())
-        .max()
-        .unwrap_or(1);
+    let soft_wrap = props.soft_wrap;
+    let (digits, mode, needs_update) = {
+        let state = state.read(cx);
+        let digits = state
+            .files()
+            .iter()
+            .map(|file| file.line_number_digits())
+            .max()
+            .unwrap_or(1);
+        let mode = state.mode();
+        let layout = LayoutKey::new(
+            rem,
+            font_size,
+            font_family.clone(),
+            mode,
+            props.line_number,
+            soft_wrap,
+        );
+        let needs_update = state.needs_window(window_id)
+            || state.needs_presentation()
+            || state.needs_layout(&layout)
+            || state.needs_annotations_sync(&props.annotations.items);
+        (digits, mode, needs_update)
+    };
     let gutter_width = if props.line_number {
         font_size * 0.7 * digits as f32 + rem
     } else {
         px(0.)
     };
-    let mode = state.mode();
-    let soft_wrap = props.soft_wrap;
-    let layout = LayoutKey::new(
-        rem,
-        font_size,
-        font_family.clone(),
-        mode,
-        props.line_number,
-        soft_wrap,
-    );
-    if state.update_layout(layout, row_height) {
-        // Wrapped rows take the viewport width instead of their longest line.
-        let width = if soft_wrap {
-            px(0.)
-        } else {
-            measure_code_width(
-                state.files(),
-                font_size,
-                &font_family,
-                gutter_width,
-                mode,
-                window,
-                cx,
-            )
-        };
-        state.set_content_width(width);
+    if needs_update {
+        let layout = LayoutKey::new(
+            rem,
+            font_size,
+            font_family.clone(),
+            mode,
+            props.line_number,
+            soft_wrap,
+        );
+        state.update(cx, |state, cx| {
+            state.set_window(window_id);
+            state.ensure_presentation(cx);
+            if state.update_layout(layout, row_height) {
+                // Wrapped rows take the viewport width instead of their longest line.
+                let width = if soft_wrap {
+                    px(0.)
+                } else {
+                    measure_code_width(
+                        state.files(),
+                        font_size,
+                        &font_family,
+                        gutter_width,
+                        mode,
+                        window,
+                        cx,
+                    )
+                };
+                state.set_content_width(width);
+            }
+            state.sync_annotations(&props.annotations.items);
+        });
     }
-    state.sync_annotations(&props.annotations.items);
-    let content_width = state.content_width();
+    let state_ref = state.read(cx);
+    let content_width = state_ref.content_width();
     let on_add_annotation = props.on_add_annotation.clone();
     let code = Rc::new(CodePresentation {
-        files: state.files().to_vec(),
-        presentations: state.presentations().to_vec(),
+        files: state_ref.files().to_vec(),
+        presentations: state_ref.presentations().to_vec(),
         mode,
         font_size,
         row_height,
         gutter_width,
         rem,
-        expansion_lines: state.expansion_lines(),
+        expansion_lines: state_ref.expansion_lines(),
         line_number: props.line_number,
         syntax_highlight: props.syntax_highlight,
         header_visible: props.header_visible,
@@ -541,36 +622,37 @@ fn render_diff(
         on_add_annotation: props.on_add_annotation,
         on_line_click: props.on_line_click,
         on_line_hover: props.on_line_hover,
-        selection: state.selection().clone(),
-        selected: state.selected_span(),
-        search: state.search().clone(),
-        search_current: state.current_search_match(),
-        drag_anchor: state.drag_anchor().cloned(),
-        geometry: state.geometry().clone(),
-        state: cx.entity(),
+        selection: state_ref.selection().clone(),
+        selected: state_ref.selected_span(),
+        search: state_ref.search().clone(),
+        search_current: state_ref.current_search_match(),
+        drag_anchor: state_ref.drag_anchor().cloned(),
+        geometry: state_ref.geometry().clone(),
+        state: state.clone(),
     });
     let sticky = props.sticky_header && props.header_visible;
-    let sticky = sticky
-        .then(|| state.list().logical_scroll_top())
-        .and_then(|top| {
-            let row = state.rows().get(top.item_ix)?;
-            let file = row.file();
-            let flush = matches!(row, DisplayRow::File(_)) && top.offset_in_item == px(0.);
-            (!flush).then(|| (file, state.header_row(file + 1)))
-        });
     let sticky_code = code.clone();
-    let sticky_height = state.sticky_header_height().clone();
-    if sticky.is_none() {
+    let sticky_height = state_ref.sticky_header_height().clone();
+    if !sticky {
         sticky_height.set(px(0.));
     }
-    let rows = state.rows().clone();
-    let scrollbar = state.list().clone();
-    let horizontal = state.horizontal_scroll().clone();
+    let rows = state_ref.rows().clone();
+    let sticky_rows = rows.clone();
+    let header_rows = state_ref.header_rows().clone();
+    let scrollbar = state_ref.list().clone();
+    let horizontal = state_ref.horizontal_scroll().clone();
+    let scrollbars = state_ref.scrollbars().clone();
+    let selection = state_ref.selection().clone();
+    let geometry = state_ref.geometry().clone();
+    let focus_handle = state_ref.focus_handle(cx);
     let has_rows = !rows.is_empty();
-    let label = match state.files() {
+    let label = match state_ref.files() {
         [file] => t!("Diff.Viewer", name = file.path().as_str()).to_string(),
         files => t!("Diff.ViewerFiles", count = files.len()).to_string(),
     };
+    if scrollbars.read(cx).needs_sync(has_rows, soft_wrap) {
+        scrollbars.update(cx, |scrollbars, cx| scrollbars.sync(has_rows, soft_wrap, cx));
+    }
     let body = div()
         .id("diff-body")
         .relative()
@@ -606,8 +688,8 @@ fn render_diff(
                 .into_any_element(),
             scrollbar.clone(),
             horizontal.clone(),
-            state.selection().clone(),
-            state.geometry().clone(),
+            selection,
+            geometry,
         ))
         // Must follow the list and precede the scrollbar: the list's prepaint
         // drops every row height when its width changes, as when toggling soft
@@ -615,24 +697,34 @@ fn render_diff(
         .child(
             gpui::canvas(
                 {
-                    let state = cx.entity();
+                    let state = state.clone();
                     move |bounds, _, cx| {
-                        state.update(cx, |state, cx| {
-                            let rehinted = state.keep_row_height_hint();
+                        let (painted, needs_update) = {
+                            let s = state.read(cx);
+                            let needs_hint = s.needs_row_height_hint();
                             // The estimate shapes the widest candidates only;
                             // grow to fit any wider line once it is painted.
                             let painted = if soft_wrap {
                                 px(0.)
                             } else {
-                                let painted = state.geometry().borrow().painted_width();
+                                let painted = s.geometry().borrow().painted_width();
                                 code_width(painted, gutter_width, rem, mode)
                             };
-                            let layout_changed = state.record_paint(bounds.size, painted) || rehinted;
-                            state.notify_visible_file(layout_changed, cx);
-                            if layout_changed {
-                                cx.notify();
-                            }
-                        });
+                            let settling = needs_hint || s.needs_record_paint(bounds.size, painted);
+                            let needs_visible = s.needs_visible_file_update(settling);
+                            (painted, settling || needs_visible)
+                        };
+                        if needs_update {
+                            state.update(cx, |state, cx| {
+                                let rehinted = state.keep_row_height_hint();
+                                let layout_changed =
+                                    state.record_paint(bounds.size, painted) || rehinted;
+                                state.notify_visible_file(layout_changed, cx);
+                                if layout_changed {
+                                    cx.notify();
+                                }
+                            });
+                        }
                     }
                 },
                 |_, _, _, _| {},
@@ -640,10 +732,10 @@ fn render_diff(
             .absolute()
             .size_full(),
         )
-        .when_some(sticky, |this, (file, next)| {
+        .when(sticky, |this| {
             let code = sticky_code;
             this.child(StickyHeader::new(
-                move |window, cx| {
+                move |file, window, cx| {
                     div()
                         .id("sticky-file-header")
                         .debug_selector(|| "sticky-file-header".into())
@@ -652,7 +744,8 @@ fn render_diff(
                         .into_any_element()
                 },
                 scrollbar.clone(),
-                next,
+                sticky_rows,
+                header_rows,
                 sticky_height,
             ))
         })
@@ -661,47 +754,40 @@ fn render_diff(
                 ScrollableMask::new(Axis::Horizontal, &horizontal).id("diff-horizontal-wheel"),
             )
         })
-        .when(has_rows, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(Scrollbar::vertical(&scrollbar).viewport_from_layout()),
-            )
-                .when(!soft_wrap, |this| {
-                    this.child(Scrollbar::horizontal(&horizontal))
-                })
-        })
+        .child(div().absolute().inset_0().child(scrollbars))
         // Track line drags anywhere over the diff, not just the gutter.
-        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-            if event.pressed_button == Some(MouseButton::Left) {
-                this.drag_line_selection_at(event.position, cx);
-            }
-        }))
+        .on_mouse_move(state_listener(
+            &state,
+            |this, event: &gpui::MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.drag_line_selection_at(event.position, cx);
+                }
+            },
+        ))
         // A line-number drag may finish anywhere, including outside the body.
         .on_mouse_up(
             MouseButton::Left,
-            release_line_selection(cx.entity(), on_add_annotation.clone()),
+            release_line_selection(state.clone(), on_add_annotation.clone()),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            release_line_selection(cx.entity(), on_add_annotation),
+            release_line_selection(state.clone(), on_add_annotation),
         )
-        .on_action(cx.listener(|this, _: &ScrollUp, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ScrollUp, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_by(-window.rem_size() * 1.5);
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &ScrollDown, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ScrollDown, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_by(window.rem_size() * 1.5);
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &ScrollLeft, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ScrollLeft, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
@@ -710,7 +796,7 @@ fn render_diff(
                 .set_offset(point(offset.x + window.rem_size() * 3., offset.y));
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &ScrollRight, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ScrollRight, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
@@ -719,52 +805,52 @@ fn render_diff(
                 .set_offset(point(offset.x - window.rem_size() * 3., offset.y));
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &PageUp, window, cx| {
+        .on_action(state_listener(&state, |this, _: &PageUp, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_by(-this.viewport().height * 0.9);
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &PageDown, window, cx| {
+        .on_action(state_listener(&state, |this, _: &PageDown, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_by(this.viewport().height * 0.9);
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &First, window, cx| {
+        .on_action(state_listener(&state, |this, _: &First, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_to(ListOffset::default());
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &Last, window, cx| {
+        .on_action(state_listener(&state, |this, _: &Last, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.list().scroll_to_end();
             cx.notify();
         }))
-        .on_action(cx.listener(|this, _: &ExtendUp, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ExtendUp, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.keyboard_select(-1, true, window, cx)
         }))
-        .on_action(cx.listener(|this, _: &ExtendDown, window, cx| {
+        .on_action(state_listener(&state, |this, _: &ExtendDown, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
             this.keyboard_select(1, true, window, cx)
         }))
-        .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+        .on_action(state_listener(&state, |this, _: &SelectAll, window, cx| {
             if body_focused(this, window, cx) {
                 this.select_all(window, cx);
             }
         }))
-        .on_action(cx.listener(|this, _: &Copy, window, cx| {
+        .on_action(state_listener(&state, |this, _: &Copy, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
@@ -776,12 +862,12 @@ fn render_diff(
             }
         }))
         .test_support()
-        .track_focus(&state.focus_handle(cx))
+        .track_focus(&focus_handle)
         .key_context("SiftDiff")
         .role(gpui::accesskit::Role::Document)
         .aria_label(label);
     v_flex()
-        .id(("diff", cx.entity_id()))
+        .id(("diff", state.entity_id()))
         .size_full()
         .min_w_0()
         .min_h_0()
@@ -922,12 +1008,24 @@ fn measure_code_width(
     code_width(width, gutter_width, window.rem_size(), mode)
 }
 
+#[cfg(test)]
+thread_local! {
+    static RENDERED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_rendered_rows() -> usize {
+    RENDERED_ROWS.with(|count| count.replace(0))
+}
+
 fn render_row(
     row: &DisplayRow,
     code: Rc<CodePresentation>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    #[cfg(test)]
+    RENDERED_ROWS.with(|count| count.set(count.get() + 1));
     match row {
         DisplayRow::File(file) => render_file_header(*file, &code, false, window, cx),
         DisplayRow::Notice(file) => render_notice(&code.files[*file], cx),

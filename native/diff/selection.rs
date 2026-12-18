@@ -3,7 +3,7 @@
 //! rows are still painted when the gesture ends.
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ops::Range,
     rc::Rc,
 };
@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
     HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ListState, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText,
-    TextLayout, Window, px,
+    TextLayout, Window, point, px,
 };
 use gpui_kit::base::{
     ScrollbarHandle, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
@@ -23,6 +23,17 @@ use super::{
     state::{decode_key, encode_key},
 };
 
+type RunKey = (usize, u8, usize, usize);
+
+fn run_key(file: usize, side: DiffSide, line_ix: usize, chunk_start: usize) -> RunKey {
+    let side = match side {
+        DiffSide::Original => 0,
+        DiffSide::Modified => 1,
+    };
+    (file, side, line_ix, chunk_start)
+}
+
+#[derive(Clone)]
 pub(crate) struct CodeRun {
     file: usize,
     side: DiffSide,
@@ -30,7 +41,19 @@ pub(crate) struct CodeRun {
     display_range: Range<usize>,
     layout: TextLayout,
     bounds: Bounds<Pixels>,
+    /// The window origin `layout` was prepainted at; cached runs shift
+    /// queries back into this coordinate space when the list scrolls.
+    painted_origin: Point<Pixels>,
+    /// Origin relative to the list content origin, invariant across scrolls.
+    content_origin: Point<Pixels>,
     document: DiffFile,
+}
+
+impl CodeRun {
+    fn index_for_position(&self, position: Point<Pixels>) -> usize {
+        let local = position - self.bounds.origin + self.painted_origin;
+        self.layout.index_for_position(local).unwrap_or_else(|ix| ix)
+    }
 }
 
 #[derive(Default)]
@@ -38,12 +61,54 @@ pub(crate) struct SelectionGeometry {
     bounds: Bounds<Pixels>,
     scroll_offset: Point<Pixels>,
     multi_click: Cell<Option<(usize, Point<Pixels>, bool)>>,
+    pending: Vec<CodeRun>,
+    cached: BTreeMap<RunKey, CodeRun>,
     runs: Vec<CodeRun>,
 }
 
 impl SelectionGeometry {
     pub fn clear(&mut self) {
+        self.pending.clear();
+        self.cached.clear();
         self.runs.clear();
+    }
+
+    fn begin_frame(&mut self, bounds: Bounds<Pixels>) {
+        if self.bounds.size != bounds.size {
+            self.cached.clear();
+            self.runs.clear();
+        }
+        self.bounds = bounds;
+        self.pending.clear();
+    }
+
+    fn finish_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        list_origin: Point<Pixels>,
+        scroll_offset: Point<Pixels>,
+    ) {
+        self.bounds = bounds;
+        self.scroll_offset = scroll_offset;
+        let content_base = point(bounds.origin.x + scroll_offset.x, list_origin.y + scroll_offset.y);
+        for mut run in self.pending.drain(..) {
+            run.content_origin = run.bounds.origin - content_base;
+            let key = run_key(run.file, run.side, run.line_ix, run.display_range.start);
+            self.cached.insert(key, run);
+        }
+        let retain_margin = bounds.size.height * 3.;
+        let retain_top = bounds.top() - retain_margin;
+        let retain_bottom = bounds.bottom() + retain_margin;
+        self.runs.clear();
+        self.cached.retain(|_, run| {
+            run.bounds.origin = content_base + run.content_origin;
+            let top = run.bounds.top();
+            let bottom = run.bounds.bottom();
+            if bottom >= bounds.top() && top <= bounds.bottom() {
+                self.runs.push(run.clone());
+            }
+            bottom >= retain_top && top <= retain_bottom
+        });
     }
 
     /// The painted line nearest `point` in `anchor`'s file (and side, in split view).
@@ -108,11 +173,7 @@ impl SelectionGeometry {
         if let Some((count, position, cursor)) = self.multi_click.get() {
             let run = self.run_at(position, None)?;
             let line = &run.document.lines(run.side)[run.line_ix];
-            let ix = run.display_range.start
-                + run
-                    .layout
-                    .index_for_position(position)
-                    .unwrap_or_else(|ix| ix);
+            let ix = run.display_range.start + run.index_for_position(position);
             let range = if count >= 3 {
                 0..line.display().len()
             } else {
@@ -129,8 +190,7 @@ impl SelectionGeometry {
         }
         let point = point + self.bounds.origin + self.scroll_offset;
         let run = self.run_at(point, side)?;
-        let ix =
-            run.display_range.start + run.layout.index_for_position(point).unwrap_or_else(|ix| ix);
+        let ix = run.display_range.start + run.index_for_position(point);
         let line = &run.document.lines(run.side)[run.line_ix];
         Some(encode_key(
             run.file,
@@ -354,13 +414,15 @@ impl Element for CodeText {
     ) {
         let text = self.styled_text.as_mut().unwrap();
         text.prepaint(id, inspector, bounds, &mut (), window, cx);
-        self.geometry.borrow_mut().runs.push(CodeRun {
+        self.geometry.borrow_mut().pending.push(CodeRun {
             file: self.file,
             side: self.side,
             line_ix: self.line_ix,
             display_range: self.range.clone(),
             layout: text.layout().clone(),
             bounds,
+            painted_origin: bounds.origin,
+            content_origin: Point::default(),
             document: self.document.clone(),
         });
     }
@@ -516,24 +578,23 @@ impl Element for SelectionLayer {
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
-        {
-            let mut geometry = self.geometry.borrow_mut();
-            geometry.clear();
-            geometry.bounds = bounds;
-        }
+        self.geometry.borrow_mut().begin_frame(bounds);
         // This participant's hitbox is behind its child disclosures and gutters.
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.child.prepaint(window, cx);
         let mut offset = ScrollbarHandle::offset(&self.scroll);
         offset.x = self.horizontal.offset().x;
-        self.geometry.borrow_mut().scroll_offset = offset;
-        let text_bounds = self
-            .geometry
-            .borrow()
-            .runs
-            .iter()
-            .map(|run| run.bounds)
-            .collect();
+        let list_bounds = self.scroll.viewport_bounds();
+        let list_origin = if list_bounds.size.height > px(0.) {
+            list_bounds.origin
+        } else {
+            bounds.origin
+        };
+        let text_bounds = {
+            let mut geometry = self.geometry.borrow_mut();
+            geometry.finish_frame(bounds, list_origin, offset);
+            geometry.runs.iter().map(|run| run.bounds).collect()
+        };
         self.selection.register(
             TextSelectionRegistration::new(hitbox.clone(), bounds)
                 .with_scroll_offset(offset)
