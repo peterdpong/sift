@@ -463,6 +463,20 @@ mod tests {
         assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
 
         cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("settings");
+        cx.simulate_keystrokes("enter");
+        assert!(!open(cx));
+        assert!(cx.update(|_, cx| view.read(cx).settings_open));
+        assert!(cx.update(|window, cx| view.read(cx).settings_focus.is_focused(window)));
+        assert!(cx.debug_bounds("settings-modal").is_some());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(cx.update(|_, cx| !view.read(cx).settings_open));
+        assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
+
+        cx.simulate_keystrokes("cmd-k");
         cx.simulate_input("feat");
         cx.simulate_keystrokes("enter");
         assert!(!open(cx));

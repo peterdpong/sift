@@ -454,6 +454,11 @@ impl Sift {
                 IconName::PanelLeft,
                 Box::new(ToggleSidebar),
             ))
+            .item(item(
+                "Open settings",
+                IconName::Settings,
+                Box::new(OpenSettings),
+            ))
             .item(item("Quit Sift", IconName::Power, Box::new(Quit)))
     }
 }
