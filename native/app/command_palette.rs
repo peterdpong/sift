@@ -2,7 +2,7 @@ use super::controls::*;
 use super::popover::{PopoverMotion, popover_surface};
 use super::sidebar::visible_local_branches;
 use super::*;
-use crate::model::{PullRequestQueueItem, PullRequestQueueRole};
+use crate::model::{PullRequestQueueItem, PullRequestQueueRole, PullRequestStatus};
 use crate::theme::*;
 use crate::workspace_state::TabKind;
 use gpui_kit::assets::IconName;
@@ -120,7 +120,6 @@ impl Sift {
         if let Some(project) = self.workspace.active_project() {
             let repo = project.repo.clone();
             let local = self.queue.local.get(&repo);
-            let prs = self.queue.pull_requests.get(&repo);
 
             // Active repository review queue items.
             let mut group = CommandGroup::new().label(project.name.clone());
@@ -144,24 +143,35 @@ impl Sift {
                 current_tab.and_then(|t| t.file.clone()),
             ));
 
-            if let Some(pr_queue) = prs {
-                for pr in &pr_queue.items {
-                    let icon = if pr.is_draft {
-                        IconName::GitPullRequestDraft
-                    } else if pr.role == PullRequestQueueRole::ReviewRequested {
+            for pr in self.visible_pull_requests(project) {
+                let status = pr.status();
+                let icon = match status {
+                    PullRequestStatus::Merged => IconName::GitMerge,
+                    PullRequestStatus::Closed => IconName::GitPullRequestClosed,
+                    PullRequestStatus::Draft => IconName::GitPullRequestDraft,
+                    PullRequestStatus::Open
+                        if pr.role == PullRequestQueueRole::ReviewRequested =>
+                    {
                         IconName::GitPullRequestArrow
-                    } else {
-                        IconName::GitPullRequest
-                    };
-                    let label = format!("#{} {}", pr.number, pr.title);
-                    group = group.item(palette_item(label, icon, None, false).keywords([
-                        project.name.clone(),
-                        pr.author.clone(),
-                        pr.head_ref_name.clone(),
-                        format!("PR #{}", pr.number),
-                    ]));
-                    rows.push(PaletteTarget::PullRequest(repo.clone(), pr.clone()));
-                }
+                    }
+                    PullRequestStatus::Open => IconName::GitPullRequest,
+                };
+                let status_keyword = match status {
+                    PullRequestStatus::Open => "open",
+                    PullRequestStatus::Draft => "draft",
+                    PullRequestStatus::Merged => "merged",
+                    PullRequestStatus::Closed => "closed",
+                };
+                let pr_active = self.is_pr_active(&repo, pr.number);
+                let label = format!("#{} {}", pr.number, pr.title);
+                group = group.item(palette_item(label, icon, None, pr_active).keywords([
+                    project.name.clone(),
+                    pr.author.clone(),
+                    pr.head_ref_name.clone(),
+                    format!("PR #{}", pr.number),
+                    status_keyword.into(),
+                ]));
+                rows.push(PaletteTarget::PullRequest(repo.clone(), pr));
             }
 
             if let Some(local_queue) = local {
@@ -177,7 +187,7 @@ impl Sift {
                 }
             }
 
-            for tab in super::sidebar::custom_tabs(project, local, prs) {
+            for tab in super::sidebar::custom_tabs(project, local) {
                 let active = self.workspace.active_tab_id.as_ref() == Some(&tab.id);
                 let icon = if tab.kind == TabKind::Pr {
                     IconName::GitPullRequest

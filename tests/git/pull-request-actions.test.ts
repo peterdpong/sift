@@ -150,3 +150,80 @@ if (args[0] === 'repo') {
     ],
   ]);
 });
+
+test('runPullRequestAction updates cached imported PR metadata while preserving stack base', async (t) => {
+  const root = await realpath(
+    await mkdtemp(path.join(tmpdir(), 'rev-pr-action-cache-')),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  const bin = path.join(root, 'bin');
+  await mkdir(repo);
+  await mkdir(bin);
+  await runGitText(repo, ['init', '-b', 'main']);
+
+  const { createHash } = await import('node:crypto');
+  const headRef = 'refs/sift/rev-test/widget/42/head';
+  const cacheDir = path.join(repo, '.git', 'sift');
+  const cacheFile = path.join(
+    cacheDir,
+    `pr-${createHash('sha256').update(headRef).digest('hex').slice(0, 24)}.json`,
+  );
+  await mkdir(cacheDir, { recursive: true });
+  await writeFile(
+    cacheFile,
+    JSON.stringify({
+      number: 42,
+      title: 'Update file',
+      body: '',
+      url: URL,
+      author: 'reviewer',
+      state: 'OPEN',
+      isDraft: false,
+      headRefName: 'feature',
+      baseRefName: 'main',
+      comparisonBaseRefName: 'parent-pr',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }),
+  );
+
+  await writeFile(
+    path.join(bin, 'gh'),
+    `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[1] === 'view') {
+  process.stdout.write(JSON.stringify({
+    number: 42,
+    title: 'Update file',
+    body: 'Merged body',
+    url: ${JSON.stringify(URL)},
+    author: { login: 'reviewer' },
+    state: 'MERGED',
+    isDraft: false,
+    headRefName: 'feature',
+    baseRefName: 'main',
+    updatedAt: '2026-01-02T00:00:00Z',
+  }));
+}
+`,
+    { mode: 0o755 },
+  );
+
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${previousPath || ''}`;
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  });
+
+  const updated = await runPullRequestAction(repo, URL, {
+    type: 'merge',
+    method: 'squash',
+  });
+  assert.equal(updated.state, 'MERGED');
+
+  const cached = JSON.parse(await readFile(cacheFile, 'utf8'));
+  assert.equal(cached.state, 'MERGED');
+  assert.equal(cached.body, 'Merged body');
+  assert.equal(cached.comparisonBaseRefName, 'parent-pr');
+});

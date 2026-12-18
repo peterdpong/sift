@@ -3,6 +3,7 @@ import {
   isGhPullRequest,
   normalizePullRequest,
   PULL_REQUEST_FIELDS,
+  updateCachedPullRequest,
 } from './pull-requests';
 import { rootOf } from './refs';
 import { parseJson } from './util';
@@ -104,5 +105,7 @@ export async function runPullRequestAction(
   if (!parsed) {
     throw new Error('Could not parse pull request metadata from GitHub.');
   }
-  return normalizePullRequest(parsed);
+  const normalized = normalizePullRequest(parsed);
+  await updateCachedPullRequest(root, normalized).catch(() => {});
+  return normalized;
 }

@@ -555,7 +555,29 @@ impl Sift {
             }
             Some("closeTab") => {
                 if let Some(id) = action["id"].as_str() {
+                    let closed_pr = self
+                        .workspace
+                        .projects
+                        .iter()
+                        .flat_map(|project| project.tabs.iter())
+                        .find(|tab| tab.id == id)
+                        .filter(|tab| !sidebar::is_custom_base_pr_tab(tab))
+                        .and_then(|tab| {
+                            sidebar::pr_tab_number(tab)
+                                .map(|number| (tab.request.repo.clone(), number))
+                        });
                     self.workspace.close_tab(id);
+                    if let Some((repo, pr_number)) = closed_pr
+                        && let Some(queue) = self.queue.pull_requests.get_mut(&repo)
+                    {
+                        queue.items.retain(|item| {
+                            item.number != pr_number
+                                || (matches!(
+                                    item.status(),
+                                    PullRequestStatus::Open | PullRequestStatus::Draft
+                                ) && item.role != PullRequestQueueRole::Opened)
+                        });
+                    }
                 }
             }
             Some("removeProject") => {

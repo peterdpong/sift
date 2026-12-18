@@ -320,6 +320,142 @@ process.stdout.write('[]');
   assert.equal(queue.items[0].role, 'authored');
 });
 
+test('pullRequestQueue includes opened merged PRs by number and updates cached metadata', async (t) => {
+  const root = await realpath(
+    await mkdtemp(path.join(tmpdir(), 'rev-prq-merged-')),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const repo = path.join(root, 'repo');
+  const bin = path.join(root, 'bin');
+  const callsFile = path.join(root, 'calls.jsonl');
+  await mkdir(repo);
+  await mkdir(bin);
+
+  await runGitText(repo, ['init', '-b', 'main']);
+  await runGitText(repo, ['config', 'user.name', 'Rev Test']);
+  await runGitText(repo, ['config', 'user.email', 'test@example.invalid']);
+  await runGitText(repo, ['commit', '--allow-empty', '-m', 'Initial']);
+
+  const { createHash } = await import('node:crypto');
+  const headRef = 'refs/sift/org/repo/42/head';
+  const cacheDir = path.join(repo, '.git', 'sift');
+  const cacheFile = path.join(
+    cacheDir,
+    `pr-${createHash('sha256').update(headRef).digest('hex').slice(0, 24)}.json`,
+  );
+  await mkdir(cacheDir, { recursive: true });
+  await writeFile(
+    cacheFile,
+    JSON.stringify({
+      number: 42,
+      title: 'Old title',
+      body: '',
+      url: 'https://github.com/org/repo/pull/42',
+      author: 'me',
+      state: 'OPEN',
+      isDraft: false,
+      headRefName: 'feat/merged',
+      baseRefName: 'main',
+      comparisonBaseRefName: 'stack-parent',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }),
+  );
+
+  await writeFile(
+    path.join(bin, 'gh'),
+    `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'repo' && args[1] === 'view') {
+  process.stdout.write(JSON.stringify({ url: 'https://github.com/org/repo' }));
+  process.exit(0);
+}
+if (args[0] === 'pr' && args[1] === 'list' && args.includes('--author')) {
+  process.stdout.write(JSON.stringify([{
+    number: 10,
+    title: 'Still open PR',
+    body: '',
+    url: 'https://github.com/org/repo/pull/10',
+    author: { login: 'me' },
+    state: 'OPEN',
+    isDraft: false,
+    headRefName: 'feat/open',
+    baseRefName: 'main',
+    updatedAt: '2026-01-05T10:00:00Z',
+    additions: 5,
+    deletions: 1,
+    changedFiles: 1,
+    reviewDecision: '',
+  }]));
+  process.exit(0);
+}
+if (args[0] === 'pr' && args[1] === 'view' && args[2] === '42') {
+  process.stdout.write(JSON.stringify({
+    number: 42,
+    title: 'Merged PR',
+    body: 'Done!',
+    url: 'https://github.com/org/repo/pull/42',
+    author: { login: 'me' },
+    state: 'MERGED',
+    isDraft: false,
+    headRefName: 'feat/merged',
+    baseRefName: 'main',
+    updatedAt: '2026-01-06T10:00:00Z',
+    additions: 20,
+    deletions: 3,
+    changedFiles: 2,
+    reviewDecision: 'APPROVED',
+  }));
+  process.exit(0);
+}
+process.stdout.write('[]');
+`,
+    { mode: 0o755 },
+  );
+
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${previousPath || ''}`;
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  });
+
+  const service = new HostService();
+  t.after(() => service.close());
+  const queue = await service.call('pullRequestQueue', {
+    repo,
+    includeNumbers: [10, 42, 42],
+  });
+
+  assert.deepEqual(
+    queue.items.map((item) => [item.number, item.state, item.role]),
+    [
+      [10, 'OPEN', 'authored'],
+      [42, 'MERGED', 'opened'],
+    ],
+  );
+
+  // Only the missing PR (#42) should trigger `gh pr view`; #10 was already open.
+  const { readFile } = await import('node:fs/promises');
+  const calls = (await readFile(callsFile, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const viewCalls = calls.filter(
+    (args) => args[0] === 'pr' && args[1] === 'view',
+  );
+  assert.equal(viewCalls.length, 1);
+  assert.equal(viewCalls[0][2], '42');
+
+  // Cached PR metadata is updated to MERGED while keeping comparisonBaseRefName.
+  const cached = JSON.parse(await readFile(cacheFile, 'utf8'));
+  assert.equal(cached.state, 'MERGED');
+  assert.equal(cached.title, 'Merged PR');
+  assert.equal(cached.comparisonBaseRefName, 'stack-parent');
+});
+
 test('shortBranchName normalizes local and remote refs while ignoring non-branch refs', () => {
   assert.equal(shortBranchName('refs/heads/main', []), 'main');
   assert.equal(shortBranchName('refs/heads/agent/fix', []), 'agent/fix');
@@ -443,10 +579,7 @@ test('deleteBranch deletes merged branches, reports unmerged branches, and refus
   );
 
   // Deleting a missing branch is refused.
-  await assert.rejects(
-    deleteBranch(root, 'does-not-exist'),
-    /does not exist/,
-  );
+  await assert.rejects(deleteBranch(root, 'does-not-exist'), /does not exist/);
 
   // Deleting a merged branch succeeds via HostService without force.
   const host = new HostService();
