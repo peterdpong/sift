@@ -73,15 +73,19 @@ impl Sift {
 
 impl Render for Sift {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewed = self.state.viewed.iter().filter(|(path, _)| self.is_file_viewed(path))
+            .map(|(path, digest)| (path.clone(), digest.clone())).collect();
         self.file_list.update(cx, |list, cx| {
-            list.sync_status(self.file.as_deref(), &self.state.viewed, self.loading, cx)
+            list.sync_status(self.file.as_deref(), &viewed, self.loading, cx)
         });
 
         let files = self.review.iter().flat_map(|review| &review.files).map(|file| {
             let patch = self.patches.get(&file.path);
             (file.path.clone(), DiffFileStatus {
                 counts: (file.added, file.removed),
-                viewed: patch.is_some_and(|patch| self.state.viewed.get(&file.path) == Some(&patch.digest)),
+                deferred: patch.is_some_and(|patch| patch.deferred),
+                loading: self.loading_patches.contains(&file.path),
+                viewed: self.is_file_viewed(&file.path),
                 disabled: !self.loading && !self.patch_loading && patch.is_none_or(|patch| patch.too_large || patch.digest.is_empty()),
             })
         }).collect();
@@ -103,7 +107,13 @@ impl Render for Sift {
                             .flex_1()
                             .min_h_0()
                             .child(self.file_list.clone())
-                            .child(self.diff.clone()),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .child(self.diff.clone().cached(StyleRefinement::default().size_full())),
+                            ),
                     )
                     .into_any_element()
             } else {
@@ -358,6 +368,7 @@ mod tests {
             file: None,
             patch: FilePatch::default(),
             patches: Default::default(),
+            loading_patches: Default::default(),
             diff,
             file_list,
             commit_picker: Default::default(),
