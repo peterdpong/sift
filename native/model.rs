@@ -128,9 +128,11 @@ pub struct PullRequest {
     pub state: String,
     #[serde(default)]
     pub is_draft: bool,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PullRequestStatus {
     Open,
     Draft,
@@ -138,15 +140,21 @@ pub enum PullRequestStatus {
     Closed,
 }
 
-impl PullRequest {
-    pub fn status(&self) -> Option<PullRequestStatus> {
-        match self.state.to_ascii_uppercase().as_str() {
-            "OPEN" if self.is_draft => Some(PullRequestStatus::Draft),
-            "OPEN" => Some(PullRequestStatus::Open),
-            "MERGED" => Some(PullRequestStatus::Merged),
-            "CLOSED" => Some(PullRequestStatus::Closed),
+impl PullRequestStatus {
+    pub fn from_state(state: &str, is_draft: bool) -> Option<Self> {
+        match state.to_ascii_uppercase().as_str() {
+            "OPEN" if is_draft => Some(Self::Draft),
+            "OPEN" => Some(Self::Open),
+            "MERGED" => Some(Self::Merged),
+            "CLOSED" => Some(Self::Closed),
             _ => None,
         }
+    }
+}
+
+impl PullRequest {
+    pub fn status(&self) -> Option<PullRequestStatus> {
+        PullRequestStatus::from_state(&self.state, self.is_draft)
     }
 }
 
@@ -306,6 +314,7 @@ pub enum PullRequestQueueRole {
     Authored,
     ReviewRequested,
     Both,
+    Opened,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -341,6 +350,33 @@ pub struct PullRequestQueueItem {
     pub role: PullRequestQueueRole,
 }
 
+impl PullRequestQueueItem {
+    pub fn status(&self) -> PullRequestStatus {
+        PullRequestStatus::from_state(&self.state, self.is_draft).unwrap_or(if self.is_draft {
+            PullRequestStatus::Draft
+        } else {
+            PullRequestStatus::Open
+        })
+    }
+
+    pub fn from_pull_request(pr: &PullRequest, role: PullRequestQueueRole) -> Self {
+        Self {
+            number: pr.number,
+            title: pr.title.clone(),
+            body: pr.body.clone(),
+            url: pr.url.clone(),
+            author: pr.author.clone(),
+            state: pr.state.clone(),
+            is_draft: pr.is_draft,
+            head_ref_name: pr.head_ref_name.clone(),
+            base_ref_name: pr.base_ref_name.clone(),
+            updated_at: pr.updated_at.clone(),
+            role,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestQueue {
@@ -370,6 +406,22 @@ mod tests {
         assert_eq!(status("MERGED", false), Some(PullRequestStatus::Merged));
         assert_eq!(status("CLOSED", false), Some(PullRequestStatus::Closed));
         assert_eq!(status("", false), None);
+
+        let queue_status = |state: &str, is_draft| {
+            PullRequestQueueItem {
+                state: state.into(),
+                is_draft,
+                ..Default::default()
+            }
+            .status()
+        };
+        assert_eq!(queue_status("OPEN", false), PullRequestStatus::Open);
+        assert_eq!(queue_status("OPEN", true), PullRequestStatus::Draft);
+        assert_eq!(queue_status("MERGED", false), PullRequestStatus::Merged);
+        assert_eq!(queue_status("MERGED", true), PullRequestStatus::Merged);
+        assert_eq!(queue_status("CLOSED", false), PullRequestStatus::Closed);
+        assert_eq!(queue_status("", true), PullRequestStatus::Draft);
+        assert_eq!(queue_status("", false), PullRequestStatus::Open);
     }
 
     #[test]

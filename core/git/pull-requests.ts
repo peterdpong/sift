@@ -105,6 +105,49 @@ export async function readPullRequest(
   }
 }
 
+/**
+ * Update an already-cached imported PR metadata file if present, preserving
+ * its stored stack comparison base.
+ */
+export async function updateCachedPullRequest(
+  repo: string,
+  updated: BasePullRequest,
+): Promise<void> {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(
+    updated.url,
+  );
+  if (!match) {
+    return;
+  }
+  const head = `refs/sift/${match[1]}/${updated.number}/head`;
+  const existing = await readPullRequest(repo, head);
+  if (!existing) {
+    return;
+  }
+
+  const metadata: PullRequest = {
+    ...existing,
+    number: updated.number,
+    title: updated.title,
+    body: updated.body,
+    url: updated.url,
+    author: updated.author,
+    state: updated.state,
+    isDraft: updated.isDraft,
+    headRefName: updated.headRefName,
+    baseRefName: updated.baseRefName,
+    updatedAt: updated.updatedAt,
+    ...(existing.comparisonBaseRefName
+      ? { comparisonBaseRefName: existing.comparisonBaseRefName }
+      : {}),
+  };
+
+  const file = await pullRequestPath(repo, head);
+  const temporary = `${file}.${process.pid}.${Date.now()}`;
+  await writeFile(temporary, JSON.stringify(metadata), { mode: 0o600 });
+  await rename(temporary, file);
+}
+
 /** Optional header details for a local branch */
 export async function lookupPullRequest(
   request: ReviewRequest,

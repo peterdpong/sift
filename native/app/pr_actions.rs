@@ -88,6 +88,11 @@ impl Sift {
         {
             item.is_draft = updated.is_draft;
             item.state = updated.state.clone();
+            item.title = updated.title.clone();
+            item.body = updated.body.clone();
+            if !updated.updated_at.is_empty() {
+                item.updated_at = updated.updated_at.clone();
+            }
         }
         if let Some(key) = key {
             self.pull_requests.insert(key.to_owned(), updated.clone());

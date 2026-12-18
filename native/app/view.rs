@@ -1915,4 +1915,156 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn merged_opened_pr_stays_in_pull_requests_section_with_merged_indicator(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::{
+            PullRequest, PullRequestQueue, PullRequestQueueItem, PullRequestQueueRole,
+            ReviewRequest,
+        };
+        use crate::workspace_state::{Project, ReviewTab, TabKind};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            cx.set_reduce_motion(true);
+        });
+
+        let pr_tab_id = "/repo#refs/sift/org/sift/42/base...refs/sift/org/sift/42/head";
+        let merged_pr = PullRequest {
+            number: 42,
+            title: "Ship merged PR indicator".into(),
+            body: "Merged body".into(),
+            head_ref_name: "feat/merged-pr".into(),
+            base_ref_name: "main".into(),
+            comparison_base_ref_name: None,
+            url: "https://github.com/org/sift/pull/42".into(),
+            author: "me".into(),
+            state: "MERGED".into(),
+            is_draft: false,
+            updated_at: "2026-06-15T12:00:00Z".into(),
+        };
+
+        let data_dir =
+            std::env::temp_dir().join(format!("sift-merged-pr-sidebar-{}", std::process::id()));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.data_dir = data_dir.clone();
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: Some(pr_tab_id.into()),
+                tabs: vec![
+                    ReviewTab {
+                        id: "/repo#current".into(),
+                        kind: TabKind::Current,
+                        label: "Working tree · main".into(),
+                        request: ReviewRequest::working_tree("/repo"),
+                        scope_key: None,
+                        head_sha: None,
+                        file: None,
+                    },
+                    ReviewTab {
+                        id: pr_tab_id.into(),
+                        kind: TabKind::Pr,
+                        label: "PR #42".into(),
+                        request: ReviewRequest {
+                            repo: "/repo".into(),
+                            base: Some("refs/sift/org/sift/42/base".into()),
+                            head: Some("refs/sift/org/sift/42/head".into()),
+                            mode: Some("branch".into()),
+                            commit_range: None,
+                        },
+                        scope_key: Some("review-42".into()),
+                        head_sha: None,
+                        file: None,
+                    },
+                ],
+            }];
+            app.workspace.active_tab_id = Some(pr_tab_id.into());
+            app.review = Some(Review {
+                request: ReviewRequest {
+                    repo: "/repo".into(),
+                    base: Some("refs/sift/org/sift/42/base".into()),
+                    head: Some("refs/sift/org/sift/42/head".into()),
+                    mode: Some("branch".into()),
+                    commit_range: None,
+                },
+                name: "sift".into(),
+                key: "review-42".into(),
+                pull_request: Some(merged_pr.clone()),
+                ..Default::default()
+            });
+            // Simulate a refreshed open PR queue that no longer contains merged PR #42.
+            app.queue.pull_requests.insert(
+                "/repo".into(),
+                PullRequestQueue {
+                    repo: "/repo".into(),
+                    items: vec![PullRequestQueueItem {
+                        number: 55,
+                        title: "Other open PR".into(),
+                        url: "https://github.com/org/sift/pull/55".into(),
+                        author: "me".into(),
+                        state: "OPEN".into(),
+                        is_draft: false,
+                        head_ref_name: "feat/open".into(),
+                        base_ref_name: "main".into(),
+                        role: PullRequestQueueRole::Authored,
+                        ..Default::default()
+                    }],
+                    unavailable_reason: None,
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        // Merged opened PR stays in Pull requests with its merged indicator, never Custom.
+        assert!(cx.debug_bounds("section-pull-requests").is_some());
+        assert!(cx.debug_bounds("section-custom").is_none());
+        let pr42_row = cx
+            .debug_bounds("queue-pr-row-42")
+            .expect("merged opened PR remains in Pull requests");
+        assert!(
+            cx.debug_bounds("queue-pr-status-42").is_some(),
+            "merged PR row renders a Merged indicator badge"
+        );
+        assert!(cx.debug_bounds("queue-pr-row-55").is_some());
+        assert!(
+            cx.debug_bounds("queue-pr-status-55").is_none(),
+            "open PR row does not render a merged/closed status badge"
+        );
+
+        // Right-clicking the merged PR row omits the draft toggle and offers Close tab.
+        cx.simulate_mouse_down(
+            pr42_row.center(),
+            gpui_kit::MouseButton::Right,
+            Default::default(),
+        );
+        cx.simulate_mouse_up(
+            pr42_row.center(),
+            gpui_kit::MouseButton::Right,
+            Default::default(),
+        );
+        draw(cx);
+        assert!(cx.debug_bounds("row-action-pr-draft-toggle").is_none());
+        let close_tab = cx
+            .debug_bounds("row-action-close-tab")
+            .expect("merged opened PR offers Close tab");
+
+        // Closing the merged PR tab removes it from Pull requests and does not move it to Custom.
+        cx.simulate_click(close_tab.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("queue-pr-row-42").is_none());
+        assert!(cx.debug_bounds("section-custom").is_none());
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).workspace.active_tab_id.clone()),
+            Some("/repo#current".into())
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
 }

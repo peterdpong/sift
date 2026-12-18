@@ -109,7 +109,8 @@ export type LocalQueue = {
   branches: LocalBranchItem[];
 };
 
-export type PullRequestQueueRole = 'authored' | 'reviewRequested' | 'both';
+export type PullRequestQueueRole =
+  'authored' | 'reviewRequested' | 'both' | 'opened';
 
 export type PullRequestQueueItem = Omit<
   PullRequest,

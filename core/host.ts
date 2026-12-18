@@ -40,7 +40,7 @@ type HostParams = {
   checkouts: { repos: string[] };
   workingTrees: { repos: string[]; activeRepo?: string };
   localQueue: { repo: string };
-  pullRequestQueue: { repo: string };
+  pullRequestQueue: { repo: string; includeNumbers?: number[] };
   workingReview: { repo: string; path?: string };
   branches: { repo: string; localOnly?: boolean };
   commits: { review: ReviewRequest; offset?: number };
@@ -176,7 +176,7 @@ export class HostService {
         result = await listLocalQueue(p.repo);
         break;
       case 'pullRequestQueue':
-        result = await listPullRequestQueue(p.repo);
+        result = await listPullRequestQueue(p.repo, p.includeNumbers);
         break;
       case 'workingReview': {
         const review = await inspect({

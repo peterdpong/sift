@@ -252,10 +252,41 @@ pub(super) fn visible_local_branches(queue: &LocalQueue) -> Vec<&LocalBranchItem
         .collect()
 }
 
+pub(super) fn pr_tab_number(tab: &ReviewTab) -> Option<usize> {
+    (tab.kind == TabKind::Pr)
+        .then(|| {
+            tab.request
+                .head
+                .as_deref()
+                .and_then(extract_pr_number)
+                .and_then(|num| num.parse::<usize>().ok())
+        })
+        .flatten()
+}
+
+pub(super) fn is_custom_base_pr_request(request: &ReviewRequest) -> bool {
+    let Some(head) = request.head.as_deref() else {
+        return false;
+    };
+    let Some(expected_base) = head
+        .strip_suffix("/head")
+        .map(|prefix| format!("{prefix}/base"))
+    else {
+        return false;
+    };
+    request
+        .base
+        .as_deref()
+        .is_some_and(|base| base != expected_base)
+}
+
+pub(super) fn is_custom_base_pr_tab(tab: &ReviewTab) -> bool {
+    tab.kind == TabKind::Pr && is_custom_base_pr_request(&tab.request)
+}
+
 pub(super) fn custom_tabs<'a>(
     project: &'a Project,
     local: Option<&LocalQueue>,
-    prs: Option<&PullRequestQueue>,
 ) -> Vec<&'a ReviewTab> {
     let visible_branches: HashSet<&str> = local
         .map(|queue| {
@@ -265,22 +296,13 @@ pub(super) fn custom_tabs<'a>(
                 .collect()
         })
         .unwrap_or_default();
-    let queued_prs: HashSet<usize> = prs
-        .map(|queue| queue.items.iter().map(|pr| pr.number).collect())
-        .unwrap_or_default();
 
     project
         .tabs
         .iter()
         .filter(|tab| match tab.kind {
             TabKind::Current => false,
-            TabKind::Pr => tab
-                .request
-                .head
-                .as_deref()
-                .and_then(extract_pr_number)
-                .and_then(|num| num.parse::<usize>().ok())
-                .is_none_or(|num| !queued_prs.contains(&num)),
+            TabKind::Pr => is_custom_base_pr_tab(tab),
             TabKind::Branch => tab
                 .request
                 .head
@@ -524,24 +546,28 @@ fn working_tree_hover_card(
 
 fn pr_hover_card(pr: &PullRequestQueueItem) -> Div {
     let p = palette();
-    let (status_label, _, status_color) = pr_status_style(if pr.is_draft {
-        PullRequestStatus::Draft
-    } else {
-        PullRequestStatus::Open
-    });
-    let role_badge = match pr.role {
-        PullRequestQueueRole::Authored => None,
-        PullRequestQueueRole::ReviewRequested | PullRequestQueueRole::Both => {
-            Some(("Review requested", p.blue))
+    let status = pr.status();
+    let is_open = matches!(status, PullRequestStatus::Open | PullRequestStatus::Draft);
+    let (status_label, _, status_color) = pr_status_style(status);
+    let role_badge = if is_open {
+        match pr.role {
+            PullRequestQueueRole::Authored | PullRequestQueueRole::Opened => None,
+            PullRequestQueueRole::ReviewRequested | PullRequestQueueRole::Both => {
+                Some(("Review requested", p.blue))
+            }
         }
+    } else {
+        None
     };
     let decision = match pr.review_decision.as_deref() {
         Some("APPROVED") => Some(("Approved", p.success)),
-        Some("CHANGES_REQUESTED") => Some(("Changes requested", p.danger)),
-        Some("REVIEW_REQUIRED") => Some(("Review required", p.warning)),
+        Some("CHANGES_REQUESTED") if is_open => Some(("Changes requested", p.danger)),
+        Some("REVIEW_REQUIRED") if is_open => Some(("Review required", p.warning)),
         _ => None,
     };
     let age = format_relative_time(&pr.updated_at);
+    let has_refs = !pr.base_ref_name.is_empty() && !pr.head_ref_name.is_empty();
+    let has_stats = pr.changed_files > 0 || pr.additions > 0 || pr.deletions > 0;
 
     let mut card = hover_card_surface()
         .child(
@@ -598,44 +624,48 @@ fn pr_hover_card(pr: &PullRequestQueueItem) -> Div {
                     }),
             )
         })
-        .child(
-            row()
-                .gap(px(5.))
-                .text_size(px(11.))
-                .text_color(rgb(p.muted))
-                .child(
-                    Icon::new(IconName::GitBranch)
-                        .size(px(12.))
-                        .flex_shrink_0()
-                        .text_color(rgb(p.muted)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{} ← {}", pr.base_ref_name, pr.head_ref_name)),
-                ),
-        )
-        .child(
-            row()
-                .gap(px(6.))
-                .text_size(px(11.))
-                .child(
-                    div()
-                        .text_color(rgb(p.muted))
-                        .child(format!("{} files", pr.changed_files)),
-                )
-                .child(
-                    div()
-                        .text_color(rgb(p.success))
-                        .child(format!("+{}", pr.additions)),
-                )
-                .child(
-                    div()
-                        .text_color(rgb(p.danger))
-                        .child(format!("−{}", pr.deletions)),
-                ),
-        );
+        .when(has_refs, |d| {
+            d.child(
+                row()
+                    .gap(px(5.))
+                    .text_size(px(11.))
+                    .text_color(rgb(p.muted))
+                    .child(
+                        Icon::new(IconName::GitBranch)
+                            .size(px(12.))
+                            .flex_shrink_0()
+                            .text_color(rgb(p.muted)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(format!("{} ← {}", pr.base_ref_name, pr.head_ref_name)),
+                    ),
+            )
+        })
+        .when(has_stats, |d| {
+            d.child(
+                row()
+                    .gap(px(6.))
+                    .text_size(px(11.))
+                    .child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child(format!("{} files", pr.changed_files)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(p.success))
+                            .child(format!("+{}", pr.additions)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(p.danger))
+                            .child(format!("−{}", pr.deletions)),
+                    ),
+            )
+        });
 
     let body = pr.body.trim_end();
     if !body.trim().is_empty() {
@@ -718,11 +748,7 @@ fn local_branch_hover_card(
     }
 
     if let Some(pr) = linked_pr {
-        let (status, icon, color) = pr_status_style(if pr.is_draft {
-            PullRequestStatus::Draft
-        } else {
-            PullRequestStatus::Open
-        });
+        let (status, icon, color) = pr_status_style(pr.status());
         card = card.child(
             row()
                 .gap(px(5.))
@@ -828,6 +854,84 @@ impl Sift {
         );
     }
 
+    fn opened_pr_tab(&self, repo: &str) -> Option<&ReviewTab> {
+        let active = self
+            .workspace
+            .active_tab()
+            .filter(|tab| tab.request.repo == repo);
+        let tab = active.or_else(|| self.workspace.project_preferred_tab(repo))?;
+        (tab.kind == TabKind::Pr && !is_custom_base_pr_tab(tab)).then_some(tab)
+    }
+
+    fn opened_pr_numbers_for_repo(&self, repo: &str) -> Vec<usize> {
+        let mut numbers = Vec::new();
+        if let Some(num) = self.opened_pr_tab(repo).and_then(pr_tab_number) {
+            numbers.push(num);
+        }
+        if let Some(review) = self.review.as_ref().filter(|r| {
+            r.request.repo == repo
+                && r.request.mode.as_deref() != Some("working")
+                && r.request
+                    .head
+                    .as_deref()
+                    .is_some_and(|head| head.starts_with("refs/sift/"))
+                && !is_custom_base_pr_request(&r.request)
+        }) && let Some(pr) = &review.pull_request
+            && !numbers.contains(&pr.number)
+        {
+            numbers.push(pr.number);
+        }
+        numbers
+    }
+
+    fn fallback_pull_request_item(
+        &self,
+        repo: &str,
+        tab: &ReviewTab,
+        number: usize,
+    ) -> PullRequestQueueItem {
+        let cached = self
+            .review
+            .as_ref()
+            .filter(|r| r.request.repo == repo)
+            .and_then(|r| r.pull_request.as_ref())
+            .filter(|pr| pr.number == number)
+            .or_else(|| {
+                tab.scope_key
+                    .as_deref()
+                    .and_then(|key| self.pull_requests.get(key))
+                    .filter(|pr| pr.number == number)
+            });
+        match cached {
+            Some(pr) => PullRequestQueueItem::from_pull_request(pr, PullRequestQueueRole::Opened),
+            None => PullRequestQueueItem {
+                number,
+                title: tab.label.clone(),
+                role: PullRequestQueueRole::Opened,
+                ..Default::default()
+            },
+        }
+    }
+
+    pub(super) fn visible_pull_requests(&self, project: &Project) -> Vec<PullRequestQueueItem> {
+        let repo = &project.repo;
+        let mut items: Vec<PullRequestQueueItem> = self
+            .queue
+            .pull_requests
+            .get(repo)
+            .map(|queue| queue.items.clone())
+            .unwrap_or_default();
+
+        if let Some(tab) = self.opened_pr_tab(repo)
+            && let Some(number) = pr_tab_number(tab)
+            && !items.iter().any(|pr| pr.number == number)
+        {
+            items.push(self.fallback_pull_request_item(repo, tab, number));
+        }
+
+        items
+    }
+
     pub(super) fn load_pull_request_queue(
         &mut self,
         repo: String,
@@ -847,12 +951,18 @@ impl Sift {
             *entry
         };
         self.queue.pull_requests_loading.insert(repo.clone());
+        let include_numbers = self.opened_pr_numbers_for_repo(&repo);
+        let params = if include_numbers.is_empty() {
+            json!({ "repo": repo })
+        } else {
+            json!({ "repo": repo, "includeNumbers": include_numbers })
+        };
         let target_repo = repo.clone();
         cx.notify();
 
         self.rpc_quiet(
             "pullRequestQueue",
-            json!({ "repo": repo }),
+            params,
             window,
             cx,
             move |this, result, _, cx| {
@@ -861,7 +971,76 @@ impl Sift {
                 }
                 this.queue.pull_requests_loading.remove(&target_repo);
                 match result.and_then(decode::<PullRequestQueue>) {
-                    Ok(queue) => {
+                    Ok(mut queue) => {
+                        let known_merged: HashSet<usize> = this
+                            .queue
+                            .pull_requests
+                            .get(&target_repo)
+                            .into_iter()
+                            .flat_map(|q| q.items.iter())
+                            .filter(|item| item.status() == PullRequestStatus::Merged)
+                            .map(|item| item.number)
+                            .chain(
+                                this.review
+                                    .as_ref()
+                                    .filter(|r| r.request.repo == target_repo)
+                                    .and_then(|r| r.pull_request.as_ref())
+                                    .filter(|pr| pr.status() == Some(PullRequestStatus::Merged))
+                                    .map(|pr| pr.number),
+                            )
+                            .collect();
+
+                        for item in &mut queue.items {
+                            if known_merged.contains(&item.number)
+                                && matches!(
+                                    item.status(),
+                                    PullRequestStatus::Open | PullRequestStatus::Draft
+                                )
+                            {
+                                item.state = "MERGED".into();
+                                item.is_draft = false;
+                            }
+                        }
+
+                        if let Some(review) = this
+                            .review
+                            .as_mut()
+                            .filter(|r| r.request.repo == target_repo)
+                            && let Some(pr) = review.pull_request.as_mut()
+                            && let Some(fresh) =
+                                queue.items.iter().find(|item| item.number == pr.number)
+                        {
+                            let keep_merged = pr.status() == Some(PullRequestStatus::Merged)
+                                && matches!(
+                                    fresh.status(),
+                                    PullRequestStatus::Open | PullRequestStatus::Draft
+                                );
+                            if !keep_merged {
+                                pr.state = fresh.state.clone();
+                                pr.is_draft = fresh.is_draft;
+                            }
+                            if !fresh.title.is_empty() {
+                                pr.title = fresh.title.clone();
+                            }
+                            pr.body = fresh.body.clone();
+                            if !fresh.url.is_empty() {
+                                pr.url = fresh.url.clone();
+                            }
+                            if !fresh.author.is_empty() {
+                                pr.author = fresh.author.clone();
+                            }
+                            if !fresh.head_ref_name.is_empty() {
+                                pr.head_ref_name = fresh.head_ref_name.clone();
+                            }
+                            if !fresh.base_ref_name.is_empty() {
+                                pr.base_ref_name = fresh.base_ref_name.clone();
+                            }
+                            if !fresh.updated_at.is_empty() {
+                                pr.updated_at = fresh.updated_at.clone();
+                            }
+                            this.pull_requests.insert(review.key.clone(), pr.clone());
+                        }
+
                         this.queue.pull_requests.insert(target_repo, queue);
                     }
                     Err(error) => {
@@ -1469,8 +1648,12 @@ impl Sift {
 
             RowMenuTarget::PullRequest { repo, pr } => {
                 let has_url = !pr.url.is_empty();
+                let status = pr.status();
+                let is_open = matches!(status, PullRequestStatus::Open | PullRequestStatus::Draft);
                 let mut primary = popover_menu_section();
+                let mut has_primary = false;
                 if has_url {
+                    has_primary = true;
                     let url = pr.url.clone();
                     primary = primary.child(
                         icon_menu_item(
@@ -1493,6 +1676,7 @@ impl Sift {
                     );
                 }
                 if !pr.head_ref_name.is_empty() {
+                    has_primary = true;
                     let branch = pr.head_ref_name.clone();
                     primary = primary.child(
                         icon_menu_item(
@@ -1506,11 +1690,33 @@ impl Sift {
                         })),
                     );
                 }
-                surface.child(primary).when(has_url, |d| {
+                let closable_tab = self
+                    .workspace
+                    .project(repo)
+                    .and_then(|project| {
+                        project.tabs.iter().find(|tab| {
+                            !is_custom_base_pr_tab(tab) && pr_tab_number(tab) == Some(pr.number)
+                        })
+                    })
+                    .filter(|_| !is_open || pr.role == PullRequestQueueRole::Opened)
+                    .map(|tab| {
+                        (
+                            tab.id.clone(),
+                            self.workspace.active_tab_id.as_deref() == Some(tab.id.as_str()),
+                        )
+                    });
+                let mut menu = surface;
+                if has_primary {
+                    menu = menu.child(primary);
+                }
+                if has_url && is_open {
                     let (label, icon, action) = pr_draft_toggle(pr.is_draft);
                     let repo = repo.clone();
                     let url = pr.url.clone();
-                    d.child(popover_divider()).child(
+                    if has_primary {
+                        menu = menu.child(popover_divider());
+                    }
+                    menu = menu.child(
                         popover_menu_section().child(
                             icon_menu_item("row-action-pr-draft-toggle", icon, label)
                                 .disabled(busy)
@@ -1524,8 +1730,28 @@ impl Sift {
                                     );
                                 })),
                         ),
-                    )
-                })
+                    );
+                }
+                if let Some((close_id, active)) = closable_tab {
+                    if has_primary || (has_url && is_open) {
+                        menu = menu.child(popover_divider());
+                    }
+                    menu = menu.child(
+                        popover_menu_section().child(
+                            icon_menu_item("row-action-close-tab", IconName::Close, "Close tab")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.close_row_menu(window, cx);
+                                    this.workspace_action(
+                                        json!({ "type": "closeTab", "id": close_id }),
+                                        active,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    );
+                }
+                menu
             }
 
             RowMenuTarget::LocalBranch {
@@ -1708,6 +1934,19 @@ impl Sift {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            pr.status(),
+            PullRequestStatus::Merged | PullRequestStatus::Closed
+        ) && let Some(tab) = self.workspace.project(&repo).and_then(|project| {
+            project.tabs.iter().find(|tab| {
+                !is_custom_base_pr_tab(tab) && pr_tab_number(tab) == Some(pr.number)
+            })
+        }) {
+            let request = tab.request.clone();
+            let file = tab.file.clone();
+            self.load_review(request, file, window, cx);
+            return;
+        }
         if self.loading
             || self.submitting
             || self.workspace_busy
@@ -1785,23 +2024,18 @@ impl Sift {
         })
     }
 
-    fn is_pr_active(&self, repo: &str, pr_number: usize) -> bool {
+    pub(super) fn is_pr_active(&self, repo: &str, pr_number: usize) -> bool {
         if let Some(tab) = self.workspace.active_tab()
             && tab.request.repo == repo
-            && tab.kind == TabKind::Pr
-            && tab
-                .request
-                .head
-                .as_deref()
-                .and_then(extract_pr_number)
-                .and_then(|n| n.parse::<usize>().ok())
-                == Some(pr_number)
+            && !is_custom_base_pr_tab(tab)
+            && pr_tab_number(tab) == Some(pr_number)
         {
             return true;
         }
         self.review.as_ref().is_some_and(|review| {
             review.request.repo == repo
                 && review.request.mode.as_deref() != Some("working")
+                && !is_custom_base_pr_request(&review.request)
                 && review
                     .pull_request
                     .as_ref()
@@ -2110,44 +2344,46 @@ impl Sift {
             });
         }
 
-        // 2. Pull requests section (authored by me + review requested).
-        let pr_items: Vec<PullRequestQueueItem> = prs
-            .map(|queue| {
-                queue
-                    .items
-                    .iter()
-                    .filter(|pr| {
-                        let number_tag = format!("#{}", pr.number);
-                        let role_text = match pr.role {
-                            PullRequestQueueRole::Authored => "mine authored",
-                            PullRequestQueueRole::ReviewRequested => "review requested",
-                            PullRequestQueueRole::Both => "mine review requested",
-                        };
-                        matches_filter(
-                            query,
-                            &[
-                                &pr.title,
-                                &number_tag,
-                                &pr.author,
-                                &pr.head_ref_name,
-                                &pr.base_ref_name,
-                                role_text,
-                                if pr.is_draft { "draft" } else { "open" },
-                            ],
-                        )
-                    })
-                    .cloned()
-                    .collect()
+        // 2. Pull requests section (authored by me + review requested + opened PR).
+        let pr_items: Vec<PullRequestQueueItem> = self
+            .visible_pull_requests(project)
+            .into_iter()
+            .filter(|pr| {
+                let number_tag = format!("#{}", pr.number);
+                let role_text = match pr.role {
+                    PullRequestQueueRole::Authored => "mine authored",
+                    PullRequestQueueRole::ReviewRequested => "review requested",
+                    PullRequestQueueRole::Both => "mine review requested",
+                    PullRequestQueueRole::Opened => "",
+                };
+                let status_text = match pr.status() {
+                    PullRequestStatus::Open => "open",
+                    PullRequestStatus::Draft => "draft",
+                    PullRequestStatus::Merged => "merged",
+                    PullRequestStatus::Closed => "closed",
+                };
+                matches_filter(
+                    query,
+                    &[
+                        &pr.title,
+                        &number_tag,
+                        &pr.author,
+                        &pr.head_ref_name,
+                        &pr.base_ref_name,
+                        role_text,
+                        status_text,
+                    ],
+                )
             })
-            .unwrap_or_default();
+            .collect();
         if !filtering || !pr_items.is_empty() {
             entries.push(QueueEntry::SectionHeader {
                 section: QueueSection::PullRequests,
-                count: prs.map(|_| pr_items.len()),
+                count: (prs.is_some() || !pr_items.is_empty()).then_some(pr_items.len()),
                 prs_loading,
             });
             if filtering || !self.queue.prs_collapsed {
-                if prs_loading && prs.is_none() {
+                if prs_loading && prs.is_none() && pr_items.is_empty() {
                     entries.push(QueueEntry::StatusMessage("Loading pull requests…".into()));
                 } else if let Some(reason) = prs
                     .and_then(|queue| queue.unavailable_reason.as_ref())
@@ -2210,8 +2446,8 @@ impl Sift {
             }
         }
 
-        // 4. Custom comparisons (manually opened diffs or PRs outside the queue).
-        let custom: Vec<ReviewTab> = custom_tabs(project, local, prs)
+        // 4. Custom comparisons (manually opened diffs or PRs with custom bases).
+        let custom: Vec<ReviewTab> = custom_tabs(project, local)
             .into_iter()
             .filter(|tab| matches_filter(query, &[&tab.label]))
             .cloned()
@@ -2433,12 +2669,23 @@ impl Sift {
                 let pr_active = self.is_pr_active(repo, pr.number);
                 let importing =
                     self.queue.importing_pr.as_ref() == Some(&(repo.to_string(), pr.number));
-                let (icon_name, icon_color) = if pr.is_draft {
-                    (IconName::GitPullRequestDraft, p.muted)
-                } else if pr.role == PullRequestQueueRole::ReviewRequested {
-                    (IconName::GitPullRequestArrow, p.blue)
-                } else {
-                    (IconName::GitPullRequest, p.success)
+                let status = pr.status();
+                let is_open = matches!(status, PullRequestStatus::Open | PullRequestStatus::Draft);
+                let (icon_name, icon_color) = match status {
+                    PullRequestStatus::Merged => (IconName::GitMerge, p.purple),
+                    PullRequestStatus::Closed => (IconName::GitPullRequestClosed, p.danger),
+                    PullRequestStatus::Draft => (IconName::GitPullRequestDraft, p.muted),
+                    PullRequestStatus::Open
+                        if pr.role == PullRequestQueueRole::ReviewRequested =>
+                    {
+                        (IconName::GitPullRequestArrow, p.blue)
+                    }
+                    PullRequestStatus::Open => (IconName::GitPullRequest, p.success),
+                };
+                let status_badge = match status {
+                    PullRequestStatus::Merged => Some(("Merged", p.purple)),
+                    PullRequestStatus::Closed => Some(("Closed", p.danger)),
+                    PullRequestStatus::Open | PullRequestStatus::Draft => None,
                 };
                 let pr_number = pr.number;
                 let row_id = SharedString::from(format!("queue-pr-row-{pr_number}"));
@@ -2457,7 +2704,7 @@ impl Sift {
                         d.group_hover(row_id.clone(), |d| d.invisible())
                     })
                     .when(
-                        pr.role == PullRequestQueueRole::ReviewRequested && !importing,
+                        is_open && pr.role == PullRequestQueueRole::ReviewRequested && !importing,
                         |d| {
                             d.child(
                                 div()
@@ -2468,6 +2715,23 @@ impl Sift {
                             )
                         },
                     )
+                    .when_some(status_badge.filter(|_| !importing), |d, (label, color)| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("queue-pr-status-{pr_number}"))
+                                .px(px(5.))
+                                .py(px(1.))
+                                .rounded(px(4.))
+                                .bg(rgb(p.surface))
+                                .border_1()
+                                .border_color(rgb(p.border))
+                                .text_size(px(10.))
+                                .line_height(px(12.))
+                                .text_color(rgb(color))
+                                .flex_shrink_0()
+                                .child(label),
+                        )
+                    })
                     .child(
                         div()
                             .text_size(px(11.))
@@ -2909,7 +3173,10 @@ impl Sift {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalBranchItem, LocalQueue, matches_filter, visible_local_branches};
+    use super::{
+        LocalBranchItem, LocalQueue, Project, ReviewRequest, ReviewTab, TabKind, custom_tabs,
+        is_custom_base_pr_tab, matches_filter, visible_local_branches,
+    };
 
     #[test]
     fn filter_matches_multi_token_case_insensitively() {
@@ -2946,5 +3213,78 @@ mod tests {
             .map(|b| b.name.as_str())
             .collect();
         assert_eq!(names, vec!["agent/task"]);
+    }
+
+    #[test]
+    fn standard_pr_tabs_stay_out_of_custom_section_even_when_not_in_open_queue() {
+        let default_pr = ReviewTab {
+            id: "/repo#refs/sift/o/r/42/base...refs/sift/o/r/42/head".into(),
+            kind: TabKind::Pr,
+            label: "PR #42".into(),
+            request: ReviewRequest {
+                repo: "/repo".into(),
+                base: Some("refs/sift/o/r/42/base".into()),
+                head: Some("refs/sift/o/r/42/head".into()),
+                mode: Some("branch".into()),
+                commit_range: None,
+            },
+            scope_key: None,
+            head_sha: None,
+            file: None,
+        };
+        let custom_base_pr = ReviewTab {
+            id: "/repo#origin/release...refs/sift/o/r/42/head".into(),
+            kind: TabKind::Pr,
+            label: "PR #42".into(),
+            request: ReviewRequest {
+                repo: "/repo".into(),
+                base: Some("origin/release".into()),
+                head: Some("refs/sift/o/r/42/head".into()),
+                mode: Some("branch".into()),
+                commit_range: None,
+            },
+            scope_key: None,
+            head_sha: None,
+            file: None,
+        };
+        let custom_branch = ReviewTab {
+            id: "/repo#main...origin/remote-only".into(),
+            kind: TabKind::Branch,
+            label: "origin/remote-only".into(),
+            request: ReviewRequest {
+                repo: "/repo".into(),
+                base: Some("main".into()),
+                head: Some("refs/remotes/origin/remote-only".into()),
+                mode: Some("branch".into()),
+                commit_range: None,
+            },
+            scope_key: None,
+            head_sha: None,
+            file: None,
+        };
+
+        assert!(!is_custom_base_pr_tab(&default_pr));
+        assert!(is_custom_base_pr_tab(&custom_base_pr));
+
+        let project = Project {
+            repo: "/repo".into(),
+            name: "sift".into(),
+            collapsed: false,
+            last_tab_id: Some(default_pr.id.clone()),
+            tabs: vec![
+                default_pr.clone(),
+                custom_base_pr.clone(),
+                custom_branch.clone(),
+            ],
+        };
+
+        let custom: Vec<_> = custom_tabs(&project, None)
+            .into_iter()
+            .map(|tab| tab.id.as_str())
+            .collect();
+        assert_eq!(
+            custom,
+            vec![custom_base_pr.id.as_str(), custom_branch.id.as_str()]
+        );
     }
 }

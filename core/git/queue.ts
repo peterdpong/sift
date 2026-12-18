@@ -3,6 +3,7 @@ import {
   isGhPullRequest,
   normalizePullRequest,
   PULL_REQUEST_FIELDS,
+  updateCachedPullRequest,
   type GhPullRequest,
 } from './pull-requests';
 import {
@@ -63,8 +64,7 @@ async function resolveCanonicalRepo(cwd: string): Promise<string | undefined> {
     );
     const parsed = parseJson(output, isGhRepoView);
     const url =
-      parsed &&
-      /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(parsed.url.trim())
+      parsed && /^https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+$/.test(parsed.url.trim())
         ? parsed.url.trim()
         : undefined;
     if (url) {
@@ -203,7 +203,7 @@ export async function listLocalQueue(repo: string): Promise<LocalQueue> {
   };
 }
 
-type QueryRole = Exclude<PullRequestQueueRole, 'both'>;
+type QueryRole = Exclude<PullRequestQueueRole, 'both' | 'opened'>;
 
 /** One entry of `gh pr list --json ${PR_QUEUE_FIELDS}`. */
 type GhPullRequestQueueEntry = GhPullRequest<
@@ -216,26 +216,33 @@ function isGhPullRequestQueueEntry(
   return isGhPullRequest(value);
 }
 
+function normalizePullRequestQueueEntry(
+  entry: GhPullRequestQueueEntry,
+  role: PullRequestQueueRole,
+): PullRequestQueueItem {
+  const reviewDecision =
+    typeof entry.reviewDecision === 'string' && entry.reviewDecision.trim()
+      ? entry.reviewDecision.trim()
+      : undefined;
+
+  return {
+    ...normalizePullRequest(entry),
+    additions: typeof entry.additions === 'number' ? entry.additions : 0,
+    deletions: typeof entry.deletions === 'number' ? entry.deletions : 0,
+    changedFiles:
+      typeof entry.changedFiles === 'number' ? entry.changedFiles : 0,
+    ...(reviewDecision ? { reviewDecision } : {}),
+    role,
+  };
+}
+
 function parsePullRequestList(
   output: string,
   role: QueryRole,
 ): PullRequestQueueItem[] {
-  return parseJsonArray(output, isGhPullRequestQueueEntry).map((entry) => {
-    const reviewDecision =
-      typeof entry.reviewDecision === 'string' && entry.reviewDecision.trim()
-        ? entry.reviewDecision.trim()
-        : undefined;
-
-    return {
-      ...normalizePullRequest(entry),
-      additions: typeof entry.additions === 'number' ? entry.additions : 0,
-      deletions: typeof entry.deletions === 'number' ? entry.deletions : 0,
-      changedFiles:
-        typeof entry.changedFiles === 'number' ? entry.changedFiles : 0,
-      ...(reviewDecision ? { reviewDecision } : {}),
-      role,
-    };
-  });
+  return parseJsonArray(output, isGhPullRequestQueueEntry).map((entry) =>
+    normalizePullRequestQueueEntry(entry, role),
+  );
 }
 
 function formatGhUnavailableReason(error: unknown): string {
@@ -294,12 +301,46 @@ async function queryPullRequests(
   return parsePullRequestList(output, role);
 }
 
+async function queryPullRequestByNumber(
+  cwd: string,
+  canonicalRepo: string | undefined,
+  number: number,
+): Promise<PullRequestQueueItem | undefined> {
+  try {
+    const output = await runCommandText(
+      'gh',
+      [
+        'pr',
+        'view',
+        String(number),
+        ...(canonicalRepo ? ['--repo', canonicalRepo] : []),
+        '--json',
+        PR_QUEUE_FIELDS,
+      ],
+      { cwd, timeout: PR_QUEUE_TIMEOUT_MS },
+    );
+    const parsed = parseJson(output, isGhPullRequestQueueEntry);
+    if (!parsed) {
+      return undefined;
+    }
+    const base = normalizePullRequest(parsed);
+    await updateCachedPullRequest(cwd, base).catch(() => {});
+    return normalizePullRequestQueueEntry(parsed, 'opened');
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * List open pull requests relevant to the user in this repository:
  * PRs authored by `@me` (prioritized first) and PRs with `review-requested:@me`.
+ * Any PR numbers in `includeNumbers` that are no longer in the open queue
+ * (for example, an opened PR that was recently merged) are fetched by number
+ * so they remain visible in the pull requests section with their current state.
  */
 export async function listPullRequestQueue(
   repo: string,
+  includeNumbers: number[] = [],
 ): Promise<PullRequestQueue> {
   const root = await rootOf(repo);
   const canonicalRepo = await resolveCanonicalRepo(root);
@@ -342,11 +383,40 @@ export async function listPullRequestQueue(
     }
   }
 
+  const missingNumbers = [
+    ...new Set(
+      (Array.isArray(includeNumbers) ? includeNumbers : []).filter(
+        (n) => Number.isInteger(n) && n > 0 && !byNumber.has(n),
+      ),
+    ),
+  ];
+  if (missingNumbers.length > 0) {
+    const extras = await mapLimit(missingNumbers, 4, (number) =>
+      queryPullRequestByNumber(root, canonicalRepo, number),
+    );
+    for (const item of extras) {
+      if (item && !byNumber.has(item.number)) {
+        byNumber.set(item.number, item);
+      }
+    }
+  }
+
+  const roleRank = (role: PullRequestQueueRole) => {
+    switch (role) {
+      case 'authored':
+      case 'both':
+        return 0;
+      case 'reviewRequested':
+        return 1;
+      case 'opened':
+        return 2;
+    }
+  };
+
   const items = [...byNumber.values()].sort((a, b) => {
-    const aMine = a.role === 'authored' || a.role === 'both' ? 0 : 1;
-    const bMine = b.role === 'authored' || b.role === 'both' ? 0 : 1;
-    if (aMine !== bMine) {
-      return aMine - bMine;
+    const rankDiff = roleRank(a.role) - roleRank(b.role);
+    if (rankDiff !== 0) {
+      return rankDiff;
     }
     return b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number;
   });
