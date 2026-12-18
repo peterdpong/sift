@@ -330,6 +330,28 @@ pub(super) fn icon_button(
     icon_button_base(id, label.clone(), icon).with_tooltip(label)
 }
 
+pub(super) fn tinted_icon_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: IconName,
+    text_color: Hsla,
+    hover_bg: Hsla,
+    hover_text: Hsla,
+    focus_border: Hsla,
+) -> BaseButton {
+    let label = label.into();
+    icon_button_styled(
+        id,
+        label.clone(),
+        icon,
+        text_color,
+        hover_bg,
+        hover_text,
+        focus_border,
+    )
+    .with_tooltip(label)
+}
+
 pub(super) fn shortcut_icon_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -342,18 +364,39 @@ pub(super) fn shortcut_icon_button(
 }
 
 fn icon_button_base(id: impl Into<ElementId>, label: SharedString, icon: IconName) -> BaseButton {
+    let p = palette();
+    icon_button_styled(
+        id,
+        label,
+        icon,
+        rgb(p.muted).into(),
+        rgb(p.hover).into(),
+        rgb(p.text).into(),
+        rgb(p.focus).into(),
+    )
+}
+
+fn icon_button_styled(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    icon: IconName,
+    text_color: Hsla,
+    hover_bg: Hsla,
+    hover_text: Hsla,
+    focus_border: Hsla,
+) -> BaseButton {
     BaseButton::new(id)
         .size(px(HEADER_PILL_HEIGHT))
         .flex_shrink_0()
         .rounded(px(CONTROL_RADIUS))
         .border_1()
         .border_color(rgba(0x00000000))
-        .text_color(rgb(palette().muted))
-        .hover(|d| d.bg(rgb(palette().hover)).text_color(rgb(palette().text)))
-        .focus_visible(|d| d.border_color(rgb(palette().focus)))
-        .styles(|styles| {
+        .text_color(text_color)
+        .hover(move |d| d.bg(hover_bg).text_color(hover_text))
+        .focus_visible(move |d| d.border_color(focus_border))
+        .styles(move |styles| {
             styles
-                .selected(|d| d.bg(rgb(palette().hover)).text_color(rgb(palette().text)))
+                .selected(move |d| d.bg(hover_bg).text_color(hover_text))
                 .disabled(|d| d.opacity(0.5))
         })
         .child(Icon::new(icon).size(px(PILL_ICON_SIZE)))

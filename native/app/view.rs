@@ -148,12 +148,6 @@ impl Render for Sift {
             cx,
         );
 
-        let status = if !self.branch_popover.is_open() {
-            self.error.clone()
-        } else {
-            None
-        };
-
         column()
             .id("sift")
             .relative()
@@ -221,8 +215,9 @@ impl Render for Sift {
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyFilePath, _, cx| {
-                if let Some(path) = &this.file {
-                    cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                if let Some(path) = this.file.clone() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(path));
+                    this.show_info("Copied file path", cx);
                 }
             }))
             .on_action(
@@ -271,26 +266,10 @@ impl Render for Sift {
                     })
                     .child(content),
             )
-            .when_some(status, |d, error| {
-                d.child(
-                    row()
-                        .p(px(UI_SPACING))
-                        .gap(px(UI_SPACING))
-                        .border_t_1()
-                        .border_color(rgb(palette().border))
-                        .child(div().flex_1().text_color(rgb(palette().danger)).child(error))
-                        .child(
-                            icon_button("dismiss-error", "Dismiss error", IconName::Close)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.error = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
             .children(self.command_palette(window, cx))
             .children(self.queue_hover_card(window, cx))
             .children(self.row_action_menu(window, cx))
+            .child(self.toasts.clone())
     }
 }
 
@@ -388,8 +367,7 @@ mod tests {
             workspace_busy: false,
             review_epoch: 0,
             file_epoch: 0,
-            error: None,
-            notice: None,
+            toasts: cx.new(|_| crate::app::toast::Toasts::default()),
             working_tree_poll_inflight: false,
             working_tree_refreshing: false,
             working_tree_revisions: Default::default(),
@@ -559,7 +537,7 @@ mod tests {
             let app = view.read(cx);
             assert!(!app.folder_picker_open);
             assert!(app.review.is_none());
-            assert!(app.error.is_none());
+            assert!(app.toasts.read(cx).is_empty());
         });
 
         cx.update(|window, cx| {
@@ -833,7 +811,7 @@ mod tests {
             assert!(!app.loading);
             assert!(!app.branch_popover.is_open());
             assert_eq!(app.review, before);
-            assert!(app.error.is_none());
+            assert!(app.toasts.read(cx).is_empty());
         });
         // Cancelling releases the guard so the picker can be opened again.
         cx.update(|window, cx| view.update(cx, |app, cx| app.pick_folder(window, cx)));
@@ -1914,5 +1892,226 @@ mod tests {
                 "expected viewport-only rendering for 500 branches, rendered {rendered}"
             );
         });
+    }
+
+    #[gpui::test]
+    fn bottom_toast_floats_centered_wraps_long_errors_and_auto_dismisses(cx: &mut TestAppContext) {
+        use crate::app::toast::{
+            ERROR_TOAST_DURATION, INFO_TOAST_DURATION, TOAST_MARGIN, TOAST_MAX_WIDTH, ToastKind,
+        };
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let (view, cx) = cx.add_window_view(fixture);
+        draw(cx);
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let header_before = cx.debug_bounds("diff-view-header").unwrap();
+        assert!(cx.debug_bounds("toast-stack").is_none());
+
+        // A short info message hugs its content near the bottom center without shifting layout.
+        let short_id = cx
+            .update(|_, cx| view.update(cx, |app, cx| app.show_info("Copied file path", cx)))
+            .unwrap();
+        assert_eq!(short_id, 0);
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+
+        let header_after = cx.debug_bounds("diff-view-header").unwrap();
+        assert_eq!(
+            header_before, header_after,
+            "floating toast must not shift the main layout"
+        );
+        let short_card = cx.debug_bounds("toast-0").unwrap();
+        let short_message = cx.debug_bounds("toast-message-0").unwrap();
+        let short_dismiss = cx.debug_bounds("dismiss-toast-0").unwrap();
+        assert!(
+            short_card.size.width < px(TOAST_MAX_WIDTH),
+            "short toast should hug its text: {short_card:?}"
+        );
+        assert!(
+            short_message.size.width > px(60.)
+                && short_message.size.height <= px(crate::app::controls::HEADER_PILL_HEIGHT + 1.),
+            "short message stays on one unwrapped line: {short_message:?}"
+        );
+        assert!(
+            (short_card.center().x - viewport.width / 2.).abs() <= px(1.),
+            "center toast horizontally: {short_card:?}, viewport={viewport:?}"
+        );
+        assert!(
+            (viewport.height - short_card.bottom() - px(TOAST_MARGIN)).abs() <= px(1.),
+            "inset toast from bottom edge: {short_card:?}, viewport={viewport:?}"
+        );
+        assert!(
+            short_card.contains(&short_dismiss.origin)
+                && short_dismiss.right() <= short_card.right(),
+            "dismiss button stays inside short toast: {short_card:?}, {short_dismiss:?}"
+        );
+
+        // Auto-dismiss triggers fade-out after INFO_TOAST_DURATION and unmounts after MOTION_DURATION.
+        cx.executor()
+            .advance_clock(INFO_TOAST_DURATION - MOTION_DURATION);
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).toasts.read(cx).is_empty()));
+        assert!(
+            cx.debug_bounds("toast-0").is_some(),
+            "keep toast mounted during exit animation"
+        );
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(
+            cx.debug_bounds("toast-0").is_none(),
+            "unmount toast after exit animation finishes"
+        );
+
+        // Long error messages (like GraphQL merge errors) wrap inside max width and keep the dismiss button visible.
+        let long_error = "GraphQL: This pull request is part of a stack and must be merged using the asynchronous merge REST API. For more information, see https://docs.github.com/rest/pulls/pulls#merge-a-pull-request-asynchronously (mergePullRequest)";
+        let long_id = cx
+            .update(|_, cx| view.update(cx, |app, cx| app.show_error(long_error, cx)))
+            .unwrap();
+        assert_eq!(long_id, 1);
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+
+        let long_card = cx.debug_bounds("toast-1").unwrap();
+        let long_message = cx.debug_bounds("toast-message-1").unwrap();
+        let long_dismiss = cx.debug_bounds("dismiss-toast-1").unwrap();
+        assert!(
+            long_card.size.width <= px(TOAST_MAX_WIDTH) + px(1.),
+            "clamp long toast to max width: {long_card:?}"
+        );
+        assert!(
+            long_card.right() <= viewport.width - px(TOAST_MARGIN) + px(1.),
+            "never clip off the right edge: {long_card:?}, viewport={viewport:?}"
+        );
+        assert!(
+            long_message.size.height > px(crate::app::controls::HEADER_PILL_HEIGHT),
+            "wrap long error across multiple lines: {long_message:?}"
+        );
+        assert!(
+            long_dismiss.right() <= long_card.right() && long_dismiss.left() >= long_message.right(),
+            "keep dismiss button fully visible beside wrapped text: {long_card:?}, {long_message:?}, {long_dismiss:?}"
+        );
+
+        // Hovering pauses auto-dismiss; moving away resumes it.
+        cx.simulate_mouse_move(long_card.center(), None, Default::default());
+        draw(cx);
+        cx.executor().advance_clock(ERROR_TOAST_DURATION * 2);
+        draw(cx);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).toasts.read(cx).active()),
+            vec![(ToastKind::Error, long_error.into())],
+            "hovering keeps the toast alive"
+        );
+
+        cx.simulate_mouse_move(gpui_kit::point(px(10.), px(10.)), None, Default::default());
+        draw(cx);
+        cx.executor().advance_clock(ERROR_TOAST_DURATION);
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).toasts.read(cx).is_empty()));
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(cx.debug_bounds("toast-1").is_none());
+    }
+
+    #[gpui::test]
+    fn toasts_deduplicate_cap_stack_and_consolidate_popover_and_action_messages(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::app::toast::ToastKind;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+            crate::app::bind_shortcuts(cx);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.file = Some("src/main.rs".into());
+            app
+        });
+        draw(cx);
+
+        // Clicking dismiss removes the toast immediately.
+        let id = cx
+            .update(|_, cx| view.update(cx, |app, cx| app.show_error("Something failed", cx)))
+            .unwrap();
+        assert_eq!(id, 0);
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        let dismiss = cx.debug_bounds("dismiss-toast-0").unwrap();
+        cx.simulate_click(dismiss.center(), Default::default());
+        draw(cx);
+        assert!(cx.update(|_, cx| view.read(cx).toasts.read(cx).is_empty()));
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(cx.debug_bounds("toast-0").is_none());
+
+        // Identical active messages deduplicate instead of stacking duplicates, and
+        // distinct messages cap at 3 active items.
+        cx.update(|_, cx| {
+            view.update(cx, |app, cx| {
+                let first = app.show_error("Duplicate error\n", cx);
+                let second = app.show_error("  Duplicate error  ", cx);
+                assert_eq!(first, second, "trim and deduplicate matching active toasts");
+                app.show_warning("Second", cx);
+                app.show_info("Third", cx);
+                app.show_success("Fourth", cx);
+                assert_eq!(
+                    app.toasts.read(cx).active(),
+                    vec![
+                        (ToastKind::Warning, "Second".into()),
+                        (ToastKind::Info, "Third".into()),
+                        (ToastKind::Success, "Fourth".into()),
+                    ],
+                    "evict oldest active toast when exceeding max stack size"
+                );
+            });
+        });
+
+        // Submitting an invalid branch popover routes its error to the shared
+        // bottom toast rather than hiding errors behind the popover.
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.open_branch_popover(String::new(), window, cx);
+                assert!(app.branch_popover.is_open());
+                app.submit(window, cx);
+            });
+        });
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+        assert!(
+            cx.update(|_, cx| view.read(cx).toasts.read(cx).active().iter().any(|(kind, msg)| {
+                *kind == ToastKind::Error && msg.as_ref() == "Choose a repository."
+            })),
+            "branch popover errors flow into the shared toast system"
+        );
+        assert!(
+            cx.debug_bounds("toast-stack").is_some(),
+            "toast popover stays visible while branch popover is open"
+        );
+
+        // CopyFilePath action posts an info toast through the shared system.
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.close_branch_popover(window, cx);
+                app.focus.focus(window, cx);
+            });
+            window.dispatch_action(Box::new(crate::app::CopyFilePath), cx);
+        });
+        draw(cx);
+        assert!(
+            cx.update(|_, cx| view.read(cx).toasts.read(cx).active().iter().any(|(kind, msg)| {
+                *kind == ToastKind::Info && msg.as_ref() == "Copied file path"
+            })),
+            "CopyFilePath posts an info toast"
+        );
     }
 }

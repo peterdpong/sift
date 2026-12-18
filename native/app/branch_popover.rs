@@ -96,7 +96,6 @@ impl Sift {
         }
 
         self.close_branch_popover(window, cx);
-        self.error = None;
 
         let request = ReviewRequest {
             repo,
@@ -123,10 +122,9 @@ impl Sift {
         let Some(form) = self.branch_popover.form.clone() else {
             return;
         };
-        self.error = None;
         let request = form.manual_request(cx);
         if request.repo.is_empty() {
-            self.error = Some("Choose a repository.".into());
+            self.show_error("Choose a repository.", cx);
             return;
         }
         let head = request.head.as_deref().unwrap_or_default();
@@ -155,7 +153,7 @@ impl Sift {
                     {
                         return;
                     }
-                    if let Some(value) = this.result(result) {
+                    if let Some(value) = this.result(result, cx) {
                         match decode(value) {
                             Ok(request) => {
                                 if this.branch_popover.serial == serial {
@@ -163,7 +161,9 @@ impl Sift {
                                 }
                                 this.load_review(request, None, window, cx);
                             }
-                            Err(e) => this.error = Some(e),
+                            Err(e) => {
+                                this.show_error(e, cx);
+                            }
                         }
                     }
                 },
@@ -218,9 +218,7 @@ impl Sift {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = "Open diff in";
-        let mut body = column().gap(px(POPOVER_PADDING));
-        let mut footer = icon_actions().justify_end();
-        body = body.child(
+        let body = column().gap(px(POPOVER_PADDING)).child(
             row()
                 .items_start()
                 .gap(px(POPOVER_PADDING))
@@ -239,9 +237,7 @@ impl Sift {
                     ),
                 )),
         );
-        if let Some(error) = &self.error {
-            body = body.child(div().text_color(rgb(palette().danger)).child(error.clone()));
-        }
+        let mut footer = icon_actions().justify_end();
         {
             let label = if self.submitting {
                 "Working…"

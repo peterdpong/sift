@@ -147,7 +147,7 @@ impl Sift {
             json!({ "review": request, "offset": self.commit_picker.commits.len() }),
             window,
             cx,
-            move |this, result, _, _| {
+            move |this, result, _, cx| {
                 let picker = &mut this.commit_picker;
                 if !picker.open || picker.serial != serial {
                     return;
@@ -164,12 +164,12 @@ impl Sift {
                         }
                     }
                     Err(error) => {
-                        this.error = Some(error);
                         // Give up quietly rather than opening an empty menu.
                         if picker.commits.is_empty() {
                             picker.open = false;
                             picker.source = None;
                         }
+                        this.show_error(error, cx);
                     }
                 }
             },

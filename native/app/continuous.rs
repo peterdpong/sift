@@ -156,7 +156,9 @@ impl Sift {
                             }
                         }
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => {
+                        this.show_error(error, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -252,7 +254,7 @@ impl Sift {
         gpui_kit::base::TextSelection::clear(window, cx);
         self.diff.update(cx, |diff, cx| diff.focus_file(&path, cx));
         self.workspace.set_file(&tab_id, path);
-        self.save_workspace();
+        self.save_workspace(cx);
     }
 
     pub(super) fn mark_file_viewed(
@@ -272,13 +274,15 @@ impl Sift {
         self.rpc("viewed", json!({ "review": review.request, "path": path, "viewed": viewed, "digest": patch.digest, "preview": true }), window, cx,
             move |this, result, _, cx| {
                 if this.review_epoch != epoch { return; }
-                if let Some(value) = this.result(result) {
+                if let Some(value) = this.result(result, cx) {
                     match decode(value) {
                         Ok(state) => {
                             this.state = state;
                             this.diff_state(cx).update(cx, |diff, cx| diff.set_file_collapsed(&path, viewed, cx));
                         },
-                        Err(error) => this.error = Some(error)
+                        Err(error) => {
+                            this.show_error(error, cx);
+                        }
                     }
                 }
             });

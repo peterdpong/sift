@@ -1197,7 +1197,7 @@ impl Sift {
                         if let Some(local) = this.queue.local.get_mut(&target_repo) {
                             local.branches.retain(|b| b.name != target_branch);
                         }
-                        this.save_workspace();
+                        this.save_workspace(cx);
                         this.load_local_queue(target_repo.clone(), window, cx);
                         if active_removed {
                             let (request, file) = this.preferred_review(&target_repo);
@@ -1217,7 +1217,7 @@ impl Sift {
                     }
                     Err(error) => {
                         this.close_row_menu(window, cx);
-                        this.error = Some(error);
+                        this.show_error(error, cx);
                     }
                 }
                 cx.notify();
@@ -1249,10 +1249,23 @@ impl Sift {
             cx,
             move |this, result, window, cx| {
                 this.close_row_menu(window, cx);
-                if let Some(value) = this.result(result) {
+                if let Some(value) = this.result(result, cx) {
                     match decode::<PullRequest>(value) {
-                        Ok(updated) => this.apply_updated_pull_request(&target_repo, None, updated),
-                        Err(error) => this.error = Some(error),
+                        Ok(updated) => {
+                            let number = updated.number;
+                            this.apply_updated_pull_request(&target_repo, None, updated);
+                            let notice = match action {
+                                "ready" => Some(format!("Marked #{number} ready for review")),
+                                "draft" => Some(format!("Converted #{number} to draft")),
+                                _ => None,
+                            };
+                            if let Some(notice) = notice {
+                                this.show_success(notice, cx);
+                            }
+                        }
+                        Err(error) => {
+                            this.show_error(error, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -1283,7 +1296,7 @@ impl Sift {
             cx,
             move |this, result, window, cx| {
                 this.submitting = false;
-                if this.result(result).is_some() {
+                if this.result(result, cx).is_some() {
                     this.refresh_queue(&target_repo, true, window, cx);
                 }
                 cx.notify();
@@ -1721,7 +1734,6 @@ impl Sift {
         } else {
             pr.url.clone()
         };
-        self.error = None;
         self.queue.importing_pr = Some((repo.clone(), pr_number));
         let target_repo = repo.clone();
         cx.notify();
@@ -1735,10 +1747,12 @@ impl Sift {
                 if this.queue.importing_pr.as_ref() == Some(&(target_repo, pr_number)) {
                     this.queue.importing_pr = None;
                 }
-                if let Some(value) = this.result(result) {
+                if let Some(value) = this.result(result, cx) {
                     match decode::<ReviewRequest>(value) {
                         Ok(request) => this.load_review(request, None, window, cx),
-                        Err(error) => this.error = Some(error),
+                        Err(error) => {
+                            this.show_error(error, cx);
+                        }
                     }
                 }
             },
