@@ -1307,6 +1307,13 @@ mod tests {
         cx.executor().advance_clock(MOTION_DURATION);
         draw(cx);
         assert!(cx.debug_bounds("settings-modal").is_some());
+        let title = cx.debug_bounds("settings-title").unwrap();
+        let general = cx.debug_bounds("settings-section-label-General").unwrap();
+        let appearance = cx
+            .debug_bounds("settings-section-label-Appearance")
+            .unwrap();
+        assert_eq!(title.left(), general.left());
+        assert_eq!(title.left(), appearance.left());
 
         let layout = cx.debug_bounds("diff-layout").unwrap();
         cx.simulate_click(
