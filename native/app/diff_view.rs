@@ -472,7 +472,7 @@ impl Render for DiffView {
         column()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .size_full()
             .relative()
             .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)))
             .child(div().id("diff-surface").flex_1().min_h_0().overflow_hidden().child(content))
@@ -1193,5 +1193,88 @@ mod tests {
         assert!(!paths.borrow().is_empty());
         assert!(paths.borrow().iter().all(|path| path == "large.rs"));
         cx.update(|_, cx| assert!(!view.read(cx).state.read(cx).is_file_collapsed("large.rs")));
+    }
+
+    #[gpui::test]
+    fn cached_diff_view_keeps_horizontal_scroll_and_soft_wrap_width(cx: &mut TestAppContext) {
+        use gpui_kit::{ScrollDelta, ScrollEvent, StyleRefinement, point};
+
+        struct CachedHost {
+            view: Entity<DiffView>,
+        }
+
+        impl Render for CachedHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(700.))
+                    .h(px(300.))
+                    .child(self.view.clone().cached(StyleRefinement::default().size_full()))
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let wide = "x".repeat(240);
+        let patch = format!(
+            "diff --git a/wide.rs b/wide.rs\n--- a/wide.rs\n+++ b/wide.rs\n@@ -1 +1 @@\n-old {wide}\n+new {wide}\n"
+        );
+        let (host, cx) = cx.add_window_view(|_, cx| CachedHost {
+            view: cx.new(|cx| {
+                let mut view = DiffView::new(cx);
+                view.set_files(DiffFile::parse(&patch).unwrap(), cx);
+                view.sync_status(
+                    DiffViewStatus {
+                        path: Some("wide.rs".into()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                view
+            }),
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                _ = window.draw(cx);
+            });
+        };
+        for _ in 0..3 {
+            draw(cx);
+        }
+
+        let view = cx.update(|_, cx| host.read(cx).view.clone());
+        let (viewport, max_offset) = cx.update(|_, cx| {
+            let state = view.read(cx).state.read(cx);
+            let scroll = state.horizontal_scroll();
+            (scroll.bounds().size.width, scroll.max_offset().x)
+        });
+        assert_eq!(viewport, px(700.), "diff viewport should match the cached pane width");
+        assert!(max_offset > px(0.), "wide diff should be horizontally scrollable");
+
+        cx.simulate_event(ScrollEvent {
+            position: point(px(200.), px(120.)),
+            delta: ScrollDelta::Pixels(point(px(-80.), px(0.))),
+            ..Default::default()
+        });
+        draw(cx);
+        let offset_x = cx.update(|_, cx| view.read(cx).state.read(cx).horizontal_scroll().offset().x);
+        assert!(offset_x < px(0.), "horizontal wheel should scroll the cached diff: {offset_x:?}");
+
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_wrap(true, cx)));
+        for _ in 0..3 {
+            draw(cx);
+        }
+        let (wrapped_viewport, list_width) = cx.update(|_, cx| {
+            let state = view.read(cx).state.read(cx);
+            (
+                state.horizontal_scroll().bounds().size.width,
+                state.list().viewport_bounds().size.width,
+            )
+        });
+        assert_eq!(wrapped_viewport, px(700.), "wrapped diff should keep the pane width");
+        assert_eq!(list_width, px(700.), "wrapped diff list should not collapse to zero width");
     }
 }
