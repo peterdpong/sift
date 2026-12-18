@@ -23,6 +23,8 @@ pub(super) enum SettingsSection {
     #[default]
     General,
     Appearance,
+    #[cfg(debug_assertions)]
+    Debug,
 }
 
 impl Sift {
@@ -54,7 +56,7 @@ impl Sift {
             diff.set_wrap(settings.wrap_lines, cx);
         });
         self.apply_theme(window, cx);
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
     }
 
@@ -129,11 +131,14 @@ impl Sift {
                                 [
                                     (SettingsSection::General, "General"),
                                     (SettingsSection::Appearance, "Appearance"),
+                                    #[cfg(debug_assertions)]
+                                    (SettingsSection::Debug, "Debug"),
                                 ]
                                 .into_iter()
                                 .map(|(section, label)| {
                                     let selected = self.settings_section == section;
                                     menu_item(("settings-section", section as usize), selected)
+                                        .debug_selector(move || format!("settings-section-{label}"))
                                         .rounded(px(CONTROL_RADIUS))
                                         .px(px(CONTROL_PADDING))
                                         .when(selected, selected_surface)
@@ -147,6 +152,8 @@ impl Sift {
                     .child(match self.settings_section {
                         SettingsSection::General => self.general_settings(cx),
                         SettingsSection::Appearance => self.appearance_settings(cx),
+                        #[cfg(debug_assertions)]
+                        SettingsSection::Debug => self.debug_settings(cx),
                     }),
             );
 
@@ -274,6 +281,81 @@ impl Sift {
                             }))
                     }),
                 ),
+            )
+    }
+
+    #[cfg(debug_assertions)]
+    fn debug_settings(&self, cx: &mut Context<Self>) -> Div {
+        const SAMPLE_LONG_ERROR: &str = "GraphQL: This pull request is part of a stack and must be merged using the asynchronous merge REST API. For more information, see https://docs.github.com/rest/pulls/pulls#merge-a-pull-request-asynchronously (mergePullRequest)";
+
+        column()
+            .flex_1()
+            .min_w_0()
+            .px(px(POPOVER_PADDING))
+            .py(px(UI_SPACING))
+            .child(section_heading("Bottom popover"))
+            .child(setting_row(
+                "Message",
+                row()
+                    .gap(px(UI_SPACING))
+                    .child(
+                        pill_button("debug-toast-error", "Error", None)
+                            .debug_selector(|| "debug-toast-error".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_error(
+                                    "Could not load the review: remote ref not found.",
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        pill_button("debug-toast-warning", "Warning", None)
+                            .debug_selector(|| "debug-toast-warning".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_warning(
+                                    "This file changed while you were reviewing it.",
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        pill_button("debug-toast-info", "Info", None)
+                            .debug_selector(|| "debug-toast-info".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_info("Copied file path", cx);
+                            })),
+                    )
+                    .child(
+                        pill_button("debug-toast-success", "Success", None)
+                            .debug_selector(|| "debug-toast-success".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_success("Merged #42", cx);
+                            })),
+                    ),
+            ))
+            .child(setting_row(
+                "Long error",
+                pill_button("debug-toast-long-error", "Trigger", None)
+                    .debug_selector(|| "debug-toast-long-error".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_error(SAMPLE_LONG_ERROR, cx);
+                    })),
+            ))
+            .child(
+                setting_row(
+                    "Stack",
+                    pill_button("debug-toast-stack", "Trigger 3", None)
+                        .debug_selector(|| "debug-toast-stack".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_info("Fetched origin/main", cx);
+                            this.show_warning("This branch is 2 commits behind main.", cx);
+                            this.show_error(
+                                "Could not merge #42: required status checks have not passed.",
+                                cx,
+                            );
+                        })),
+                )
+                .border_b_0(),
             )
     }
 }

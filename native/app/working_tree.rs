@@ -108,7 +108,7 @@ impl Sift {
         }
 
         if changed {
-            self.save_workspace();
+            self.save_workspace(cx);
             cx.notify();
         }
 
@@ -182,12 +182,11 @@ impl Sift {
                 this.state = update.state;
                 this.file = update.path;
                 this.patch = update.patch;
-                this.notice = None;
                 this.working_tree_revisions
                     .insert(snapshot.repo, snapshot.revision);
 
                 if review_changed || !same_file {
-                    this.save_workspace();
+                    this.save_workspace(cx);
                 }
                 this.load_patches(window, cx);
                 cx.notify();

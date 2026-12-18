@@ -130,7 +130,11 @@ impl Sift {
                 if this.pr_actions.url != url {
                     return;
                 }
-                this.pr_actions.methods = Some(result.and_then(decode::<Vec<MergeMethod>>));
+                let methods = result.and_then(decode::<Vec<MergeMethod>>);
+                if let Err(error) = &methods {
+                    this.show_error(error.clone(), cx);
+                }
+                this.pr_actions.methods = Some(methods);
                 cx.notify();
             },
         );
@@ -158,6 +162,7 @@ impl Sift {
         let repo = review.request.repo.clone();
         let target_repo = repo.clone();
         let url = self.pr_actions.url.clone();
+        let action_kind = action["type"].as_str().map(str::to_owned);
         self.pr_actions.busy = true;
         cx.notify();
         self.rpc(
@@ -169,10 +174,24 @@ impl Sift {
                 this.pr_actions.busy = false;
                 this.pr_actions.open = false;
                 this.pr_actions.confirm = None;
-                if let Some(value) = this.result(result) {
+                if let Some(value) = this.result(result, cx) {
                     match decode::<PullRequest>(value) {
-                        Ok(pr) => this.apply_updated_pull_request(&target_repo, Some(&key), pr),
-                        Err(error) => this.error = Some(error),
+                        Ok(pr) => {
+                            let number = pr.number;
+                            this.apply_updated_pull_request(&target_repo, Some(&key), pr);
+                            let notice = match action_kind.as_deref() {
+                                Some("ready") => Some(format!("Marked #{number} ready for review")),
+                                Some("draft") => Some(format!("Converted #{number} to draft")),
+                                Some("merge") => Some(format!("Merged #{number}")),
+                                _ => None,
+                            };
+                            if let Some(notice) = notice {
+                                this.show_success(notice, cx);
+                            }
+                        }
+                        Err(error) => {
+                            this.show_error(error, cx);
+                        }
                     }
                 }
                 cx.notify();

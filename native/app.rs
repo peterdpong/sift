@@ -28,6 +28,7 @@ mod header;
 mod popover;
 mod pr_actions;
 mod settings_modal;
+mod toast;
 mod tooltip;
 mod branch_popover;
 mod sidebar;
@@ -134,8 +135,7 @@ pub struct Sift {
     workspace_busy: bool,
     review_epoch: u64,
     file_epoch: u64,
-    error: Option<String>,
-    notice: Option<String>,
+    toasts: Entity<toast::Toasts>,
     working_tree_poll_inflight: bool,
     working_tree_refreshing: bool,
     working_tree_revisions: HashMap<String, String>,
@@ -154,16 +154,20 @@ impl Sift {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (backend, mut error) = match backend {
-            Ok(b) => (Some(b), None),
-            Err(e) => (None, Some(e)),
+        let mut startup_errors = Vec::new();
+        let backend = match backend {
+            Ok(b) => Some(b),
+            Err(e) => {
+                startup_errors.push(e);
+                None
+            }
         };
 
         let data_dir = client_state::data_dir();
         let (workspace, settings) = match ClientState::load(&data_dir) {
             Ok(client) => (client.workspace, client.settings),
             Err(e) => {
-                error = Some(format!("Could not load saved tabs: {e}"));
+                startup_errors.push(format!("Could not load saved tabs: {e}"));
                 Default::default()
             }
         };
@@ -218,8 +222,7 @@ impl Sift {
             review_epoch: 0,
             file_epoch: 0,
 
-            error,
-            notice: None,
+            toasts: cx.new(|_| toast::Toasts::default()),
 
             working_tree_poll_inflight: false,
             working_tree_refreshing: false,
@@ -235,6 +238,10 @@ impl Sift {
             .push(cx.observe_window_appearance(window, |this, window, cx| {
                 this.apply_theme(window, cx)
             }));
+
+        for error in startup_errors {
+            app.show_error(error, cx);
+        }
 
         if app.backend.is_some() {
             let tab = app.workspace.active_tab().cloned();
@@ -306,11 +313,7 @@ impl Sift {
         done: impl FnOnce(&mut Self, Reply, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let Some(backend) = self.backend.clone() else {
-            let error = "The local service is unavailable. Restart Sift.";
-            if self.error.as_deref() != Some(error) {
-                self.error = Some(error.into());
-                cx.notify();
-            }
+            self.show_error("The local service is unavailable. Restart Sift.", cx);
             return;
         };
         let task = cx
@@ -325,11 +328,11 @@ impl Sift {
         .detach();
     }
 
-    fn result(&mut self, result: Reply) -> Option<Value> {
+    fn result(&mut self, result: Reply, cx: &mut Context<Self>) -> Option<Value> {
         match result {
             Ok(value) => Some(value),
             Err(error) => {
-                self.error = Some(error);
+                self.show_error(error, cx);
                 None
             }
         }
@@ -349,8 +352,6 @@ impl Sift {
         let request = request.for_tab();
         self.loading = true;
         self.patch_loading = false;
-        self.error = None;
-        self.notice = None;
 
         // Responses from earlier loads are now stale. Bumping the file epoch also discards
         // any pending patch, so its loading flag must clear here.
@@ -375,7 +376,7 @@ impl Sift {
                 this.loading = false;
                 this.pull_request_loading = false;
 
-                let Some(value) = this.result(result) else {
+                let Some(value) = this.result(result, cx) else {
                     return;
                 };
                 let review = decode::<Review>(value["review"].clone());
@@ -383,7 +384,7 @@ impl Sift {
                 let (mut review, state) = match (review, state) {
                     (Ok(review), Ok(state)) => (review, state),
                     (Err(e), _) | (_, Err(e)) => {
-                        this.error = Some(e);
+                        this.show_error(e, cx);
                         return;
                     }
                 };
@@ -403,7 +404,7 @@ impl Sift {
                 let fetch_pull_request = this.apply_cached_pull_request(&mut review);
                 let repo = review.request.repo.clone();
                 this.workspace.remember_review(&review, &request);
-                this.save_workspace();
+                this.save_workspace(cx);
                 this.working_tree_revisions.remove(&repo);
                 this.ensure_queue_loaded(&repo, window, cx);
 
@@ -521,13 +522,13 @@ impl Sift {
         }
     }
 
-    fn save_workspace(&mut self) {
+    fn save_workspace(&mut self, cx: &mut Context<Self>) {
         let client = ClientState {
             workspace: self.workspace.clone(),
             settings: self.settings.clone(),
         };
         if let Err(error) = client.save(&self.data_dir) {
-            self.error = Some(format!("Could not save tabs: {error}"));
+            self.show_error(format!("Could not save tabs: {error}"), cx);
         }
     }
 
@@ -565,7 +566,7 @@ impl Sift {
             }
             _ => return,
         }
-        self.save_workspace();
+        self.save_workspace(cx);
         if navigate {
             if let Some(tab) = self.workspace.active_tab().cloned() {
                 self.load_review(tab.request, tab.file, window, cx);
@@ -645,13 +646,16 @@ impl Sift {
                     }
                     Ok(Ok(None)) => {}
                     Ok(Err(error)) => {
-                        this.error = Some(format!("Could not open the repository picker: {error}"));
-                        cx.notify();
+                        this.show_error(
+                            format!("Could not open the repository picker: {error}"),
+                            cx,
+                        );
                     }
                     Err(_) => {
-                        this.error =
-                            Some("The repository picker closed unexpectedly. Try again.".into());
-                        cx.notify();
+                        this.show_error(
+                            "The repository picker closed unexpectedly. Try again.",
+                            cx,
+                        );
                     }
                 }
             });
@@ -675,7 +679,7 @@ impl Sift {
             cx,
             move |this, result, window, cx| {
                 this.submitting = false;
-                if let Some(value) = this.result(result)
+                if let Some(value) = this.result(result, cx)
                     && this.review_epoch == epoch
                 {
                     if value.get("request").is_some() {
@@ -684,7 +688,9 @@ impl Sift {
                                 this.refresh_queue(&fetch_repo, true, window, cx);
                                 this.load_review(request, this.file.clone(), window, cx)
                             }
-                            Err(error) => this.error = Some(error),
+                            Err(error) => {
+                                this.show_error(error, cx);
+                            }
                         }
                     } else {
                         this.refresh(window, cx);
