@@ -12,6 +12,8 @@ use std::rc::Rc;
 
 const SETTINGS_WIDTH: f32 = 560.;
 const SETTINGS_NAV_WIDTH: f32 = 150.;
+// Match the section label x-offset: nav inset + menu item 1px border + item padding.
+const SETTINGS_NAV_TEXT_INSET: f32 = UI_SPACING + 1. + CONTROL_PADDING;
 const SETTINGS_ROW_HEIGHT: f32 = 44.;
 const SEGMENT_HEIGHT: f32 = HEADER_PILL_HEIGHT - 4.;
 const THEME_CARD_WIDTH: f32 = 116.;
@@ -98,8 +100,10 @@ impl Sift {
             .occlude()
             .child(
                 popover_header()
+                    .pl(px(SETTINGS_NAV_TEXT_INSET))
                     .child(
                         div()
+                            .debug_selector(|| "settings-title".into())
                             .flex_1()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Settings"),
@@ -137,7 +141,13 @@ impl Sift {
                                         .rounded(px(CONTROL_RADIUS))
                                         .px(px(CONTROL_PADDING))
                                         .when(selected, selected_surface)
-                                        .child(label)
+                                        .child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("settings-section-label-{label}")
+                                                })
+                                                .child(label),
+                                        )
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.show_settings_section(section, cx)
                                         }))
