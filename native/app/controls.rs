@@ -154,6 +154,11 @@ pub(super) fn selected_surface<T: Styled>(element: T) -> T {
 }
 
 pub(super) fn viewed_button(viewed: bool, disabled: bool) -> BaseButton {
+    let tooltip = if viewed {
+        "Mark file as unviewed"
+    } else {
+        "Mark file as viewed"
+    };
     pill(BaseButton::new("viewed"))
         .flex_shrink_0()
         .border_color(rgb(palette().control_border))
@@ -180,6 +185,9 @@ pub(super) fn viewed_button(viewed: bool, disabled: bool) -> BaseButton {
             accesskit::Toggled::False
         })
         .accessibility_label("Viewed")
+        .when(!disabled, |d| {
+            d.with_shortcut_tooltip(tooltip, &super::MarkViewed, "Sift")
+        })
         .child(
             div()
                 .size(px(PILL_ICON_SIZE))
