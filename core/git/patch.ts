@@ -182,3 +182,15 @@ export async function reviewPatches(
     }
   });
 }
+
+/** Fingerprint all reviewed files for requests that apply to the entire review. */
+export async function reviewDigest(review: Review) {
+  await assertReview(review);
+
+  const fingerprints = await mapLimit(review.files, 4, async (file) => [
+    file.path,
+    (await patchFor(review, file)).digest,
+  ]);
+
+  return hash(JSON.stringify(fingerprints));
+}
