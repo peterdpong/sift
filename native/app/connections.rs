@@ -137,10 +137,10 @@ fn connection_row(index: usize, status: &ConnectionStatus) -> Div {
             d.border_t_1().border_color(rgb(palette().border))
         })
         .child(
-            Icon::new(if status.id == "gh" {
-                IconName::Github
-            } else {
-                IconName::Command
+            Icon::new(match status.id.as_str() {
+                "gh" => IconName::Github,
+                "claude" | "codex" => IconName::Bot,
+                _ => IconName::Command,
             })
             .size(px(16.))
             .mt(px(1.))
@@ -223,6 +223,17 @@ mod tests {
             signed_out.summary(),
             "v2.62.0 · Not signed in · Run gh auth login in a terminal."
         );
+
+        let codex = ConnectionStatus {
+            id: "codex".into(),
+            name: "Codex".into(),
+            description: "Review agent".into(),
+            state: ConnectionState::Ready,
+            version: Some("0.178.0".into()),
+            account: None,
+            detail: Some("Signed in with ChatGPT".into()),
+        };
+        assert_eq!(codex.summary(), "v0.178.0 · Signed in with ChatGPT");
 
         let missing = ConnectionStatus {
             state: ConnectionState::Missing,

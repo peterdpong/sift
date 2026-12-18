@@ -1909,15 +1909,35 @@ mod tests {
 
         cx.update(|_, cx| {
             view.update(cx, |app, cx| {
-                app.connections.statuses = Some(Ok(vec![ConnectionStatus {
-                    id: "gh".into(),
-                    name: "GitHub CLI".into(),
-                    description: "Pull request details".into(),
-                    state: ConnectionState::SignedOut,
-                    version: Some("2.62.0".into()),
-                    account: None,
-                    detail: Some("Run gh auth login in a terminal.".into()),
-                }]));
+                app.connections.statuses = Some(Ok(vec![
+                    ConnectionStatus {
+                        id: "gh".into(),
+                        name: "GitHub CLI".into(),
+                        description: "Pull requests".into(),
+                        state: ConnectionState::SignedOut,
+                        version: Some("2.62.0".into()),
+                        account: None,
+                        detail: Some("Run gh auth login in a terminal.".into()),
+                    },
+                    ConnectionStatus {
+                        id: "claude".into(),
+                        name: "Claude Code".into(),
+                        description: "Review agent".into(),
+                        state: ConnectionState::Ready,
+                        version: Some("2.1.348".into()),
+                        account: Some("octocat@example.com".into()),
+                        detail: None,
+                    },
+                    ConnectionStatus {
+                        id: "codex".into(),
+                        name: "Codex".into(),
+                        description: "Review agent".into(),
+                        state: ConnectionState::Ready,
+                        version: Some("0.178.0".into()),
+                        account: None,
+                        detail: Some("Signed in with ChatGPT".into()),
+                    },
+                ]));
                 app.settings_section = SettingsSection::Connections;
                 cx.notify();
             })
@@ -1939,5 +1959,7 @@ mod tests {
         assert_eq!(refresh.size.width, px(HEADER_PILL_HEIGHT));
         assert_eq!(refresh.size.height, px(HEADER_PILL_HEIGHT));
         assert!(cx.debug_bounds("connection-gh").is_some());
+        assert!(cx.debug_bounds("connection-claude").is_some());
+        assert!(cx.debug_bounds("connection-codex").is_some());
     }
 }

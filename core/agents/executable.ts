@@ -9,7 +9,14 @@ export type ExecutableSpec = Pick<
   'id' | 'label' | 'binaries' | 'extraSearchDirs' | 'installHint'
 >;
 
-export async function resolveExecutable(spec: ExecutableSpec) {
+export type ExecutableLookup = Pick<
+  ExecutableSpec,
+  'id' | 'binaries' | 'extraSearchDirs'
+>;
+
+export async function findExecutable(
+  spec: ExecutableLookup,
+): Promise<string | undefined> {
   const envKey = spec.id.toUpperCase();
   const override = process.env[`SIFT_${envKey}_PATH`];
   const dirs = [
@@ -40,6 +47,15 @@ export async function resolveExecutable(spec: ExecutableSpec) {
       /* try next */
     }
   }
+  return undefined;
+}
+
+export async function resolveExecutable(spec: ExecutableSpec) {
+  const resolved = await findExecutable(spec);
+  if (resolved) {
+    return resolved;
+  }
+  const envKey = spec.id.toUpperCase();
   throw new Error(
     `${spec.label} was not found. ${spec.installHint}, then restart Sift, or set SIFT_${envKey}_PATH.`,
   );
