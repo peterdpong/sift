@@ -1,5 +1,9 @@
 export type Provider = 'codex' | 'claude';
 
+export type AgentMode = 'ask' | 'apply';
+
+export type RunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
 export type AgentEvent = {
   kind: 'message' | 'activity' | 'error';
   text: string;
@@ -35,7 +39,7 @@ export type ProviderInfo<Id extends string = Provider> = {
 export interface ProviderTurn {
   executable: string;
   cwd: string;
-  mode: 'ask' | 'apply';
+  mode: AgentMode;
   prompt: string;
   sessionId?: string;
   signal: AbortSignal;
