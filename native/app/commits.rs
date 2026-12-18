@@ -1,6 +1,7 @@
 use super::controls::*;
 use super::popover::*;
 use super::*;
+use crate::git_format::short_sha;
 use crate::theme::*;
 use gpui_kit::base::Popover;
 
@@ -82,10 +83,6 @@ impl CommitPicker {
             Some(_) => format!("{} commits", review.commit_count).into(),
         }
     }
-}
-
-fn short_sha(sha: &str) -> &str {
-    sha.get(..7).unwrap_or(sha)
 }
 
 impl Sift {
@@ -277,7 +274,7 @@ impl Sift {
             })
             .trigger(trigger);
 
-        popover.render(commit_picker, menu)
+        popover.render(commit_picker, menu).into_any_element()
     }
 
     fn commit_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {

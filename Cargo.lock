@@ -6254,6 +6254,7 @@ name = "sift-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "gpui-kit",
  "rust-i18n",
  "serde",

@@ -19,6 +19,8 @@ pub struct Project {
     pub name: String,
     #[serde(default)]
     pub collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tab_id: Option<String>,
     #[serde(default)]
     pub tabs: Vec<ReviewTab>,
 }
@@ -52,6 +54,35 @@ impl WorkspaceState {
     pub fn active_tab(&self) -> Option<&ReviewTab> {
         let id = self.active_tab_id.as_ref()?;
         self.tabs().find(|tab| &tab.id == id)
+    }
+
+    pub fn active_repo(&self) -> Option<&str> {
+        self.active_tab()
+            .map(|tab| tab.request.repo.as_str())
+            .or_else(|| self.projects.first().map(|project| project.repo.as_str()))
+    }
+
+    pub fn active_project(&self) -> Option<&Project> {
+        let repo = self.active_repo()?;
+        self.project(repo)
+    }
+
+    pub fn project(&self, repo: &str) -> Option<&Project> {
+        self.projects.iter().find(|project| project.repo == repo)
+    }
+
+    pub fn project_preferred_tab(&self, repo: &str) -> Option<&ReviewTab> {
+        let project = self.project(repo)?;
+        if let Some(last_id) = project.last_tab_id.as_deref()
+            && let Some(tab) = project.tabs.iter().find(|tab| tab.id == last_id)
+        {
+            return Some(tab);
+        }
+        project
+            .tabs
+            .iter()
+            .find(|tab| tab.kind == TabKind::Current)
+            .or_else(|| project.tabs.first())
     }
 
     fn tabs(&self) -> impl Iterator<Item = &ReviewTab> {
@@ -101,6 +132,7 @@ impl WorkspaceState {
                     repo: review.request.repo.clone(),
                     name: review.name.clone(),
                     collapsed: false,
+                    last_tab_id: None,
                     tabs: vec![],
                 });
                 self.projects.len() - 1
@@ -162,6 +194,7 @@ impl WorkspaceState {
             id
         };
 
+        project.last_tab_id = Some(id.clone());
         self.active_tab_id = Some(id.clone());
         id
     }
@@ -181,6 +214,14 @@ impl WorkspaceState {
 
         for project in &mut self.projects {
             project.tabs.retain(|t| t.id != id);
+            if project.last_tab_id.as_deref() == Some(id) {
+                project.last_tab_id = project
+                    .tabs
+                    .iter()
+                    .find(|t| t.kind == TabKind::Current)
+                    .or_else(|| project.tabs.first())
+                    .map(|t| t.id.clone());
+            }
         }
 
         // If the closed tab is active set the new active tab to the nearest neighbour.
@@ -270,7 +311,7 @@ fn current_tab<'a>(project: &'a mut Project, branch: &str, sha: &str) -> &'a mut
 }
 
 /// The PR number in a ref imported as `refs/sift/<owner>/<repo>/<number>/head`.
-fn extract_pr_number(head: &str) -> Option<&str> {
+pub(crate) fn extract_pr_number(head: &str) -> Option<&str> {
     let parts: Vec<_> = head.strip_prefix("refs/sift/")?.split('/').collect();
     match parts.as_slice() {
         [owner, repo, number, "head"]

@@ -4,6 +4,7 @@ rust_i18n::i18n!("native/diff/locales", fallback = "en");
 mod app;
 mod backend;
 mod client_state;
+mod git_format;
 mod model;
 mod settings;
 mod theme;

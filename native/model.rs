@@ -1,3 +1,4 @@
+use crate::git_format::{checkout_label, short_ref};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -149,14 +150,6 @@ impl PullRequest {
     }
 }
 
-fn short_ref(name: &str) -> String {
-    let name = name
-        .strip_prefix("refs/heads/")
-        .or_else(|| name.strip_prefix("refs/remotes/"))
-        .unwrap_or(name);
-    name.strip_prefix("origin/").unwrap_or(name).to_owned()
-}
-
 impl Review {
     /// The branch being reviewed: the checkout for working trees, else the head ref.
     pub fn branch_label(&self) -> String {
@@ -167,13 +160,9 @@ impl Review {
             return pr.head_ref_name.clone();
         }
         if head != "HEAD" {
-            return short_ref(head);
+            return short_ref(head).to_owned();
         }
-        if self.branch == "detached HEAD" || self.branch.is_empty() {
-            let sha = &self.branch_head_sha;
-            return format!("Detached {}", sha.get(..7).unwrap_or(sha));
-        }
-        self.branch.clone()
+        checkout_label(&self.branch, &self.branch_head_sha)
     }
 
     pub fn comparison_refs(&self) -> (String, String) {
@@ -198,7 +187,7 @@ impl Review {
             }
             head = &pr.head_ref_name;
         }
-        (short_ref(base), short_ref(head))
+        (short_ref(base).to_owned(), short_ref(head).to_owned())
     }
 }
 
@@ -252,6 +241,112 @@ pub struct WorkingReview {
     pub path: Option<String>,
     #[serde(default)]
     pub patch: FilePatch,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingTreeQueueItem {
+    pub branch: String,
+    pub sha: String,
+    #[serde(default)]
+    pub changed_files: usize,
+    #[serde(default)]
+    pub staged_files: usize,
+    #[serde(default)]
+    pub unstaged_files: usize,
+    #[serde(default)]
+    pub untracked_files: usize,
+    #[serde(default)]
+    pub dirty: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBranchItem {
+    pub name: String,
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    pub sha: String,
+    #[serde(default)]
+    pub current: bool,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub ahead: usize,
+    #[serde(default)]
+    pub behind: usize,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub upstream: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalQueue {
+    pub repo: String,
+    #[serde(default)]
+    pub default_base: String,
+    #[serde(default)]
+    pub working_tree: WorkingTreeQueueItem,
+    #[serde(default)]
+    pub branches: Vec<LocalBranchItem>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestQueueRole {
+    #[default]
+    Authored,
+    ReviewRequested,
+    Both,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestQueueItem {
+    pub number: usize,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub is_draft: bool,
+    #[serde(default)]
+    pub head_ref_name: String,
+    #[serde(default)]
+    pub base_ref_name: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub additions: usize,
+    #[serde(default)]
+    pub deletions: usize,
+    #[serde(default)]
+    pub changed_files: usize,
+    #[serde(default)]
+    pub review_decision: Option<String>,
+    #[serde(default)]
+    pub role: PullRequestQueueRole,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestQueue {
+    pub repo: String,
+    #[serde(default)]
+    pub items: Vec<PullRequestQueueItem>,
+    #[serde(default)]
+    pub unavailable_reason: Option<String>,
 }
 
 #[cfg(test)]

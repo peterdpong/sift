@@ -30,11 +30,13 @@ mod pr_actions;
 mod settings_modal;
 mod tooltip;
 mod branch_popover;
+mod sidebar;
 mod view;
 mod working_tree;
 use diff_view::{DiffFileStatus, DiffView, DiffViewEvent, DiffViewStatus};
 use file_list::{FileList, FileListEvent};
 use branch_popover::BranchPopover;
+use sidebar::ReviewQueueState;
 gpui_kit::actions!(
     sift,
     [
@@ -103,6 +105,7 @@ pub struct Sift {
     settings_section: settings_modal::SettingsSection,
     sidebar_collapsed: bool,
     sidebar_focus: FocusHandle,
+    queue: ReviewQueueState,
     review: Option<Review>,
     review_snapshot_id: Option<String>,
     state: ReviewState,
@@ -171,7 +174,9 @@ impl Sift {
             diff.set_split(settings.diff_layout == DiffLayout::Split, cx);
             diff.set_wrap(settings.wrap_lines, cx);
         });
-        let subscriptions = Self::subscribe_to_views(&file_list, &diff, window, cx);
+        let mut subscriptions = Self::subscribe_to_views(&file_list, &diff, window, cx);
+        let (queue, queue_sub) = ReviewQueueState::new(window, cx);
+        subscriptions.push(queue_sub);
 
         let mut app = Self {
             backend,
@@ -183,6 +188,7 @@ impl Sift {
             settings_section: Default::default(),
             sidebar_collapsed: false,
             sidebar_focus: cx.focus_handle(),
+            queue,
             review: None,
             review_snapshot_id: None,
             state: ReviewState::default(),
@@ -236,7 +242,11 @@ impl Sift {
             if let Some(request) = initial {
                 app.load_review(request, None, window, cx);
             } else if let Some(tab) = tab {
+                let repo = tab.request.repo.clone();
+                app.ensure_queue_loaded(&repo, window, cx);
                 app.load_review(tab.request, tab.file, window, cx);
+            } else if let Some(repo) = app.workspace.active_repo().map(str::to_owned) {
+                app.ensure_queue_loaded(&repo, window, cx);
             }
 
             app.start_working_tree_updates(window, cx);
@@ -391,9 +401,11 @@ impl Sift {
                 }
 
                 let fetch_pull_request = this.apply_cached_pull_request(&mut review);
+                let repo = review.request.repo.clone();
                 this.workspace.remember_review(&review, &request);
                 this.save_workspace();
-                this.working_tree_revisions.remove(&review.request.repo);
+                this.working_tree_revisions.remove(&repo);
+                this.ensure_queue_loaded(&repo, window, cx);
 
                 // Open the requested file, else the tab's last file, if it's still in the
                 // review. Otherwise open the first file.
@@ -484,6 +496,8 @@ impl Sift {
         if self.branch_popover.is_open() {
             self.close_branch_popover(window, cx);
         }
+        self.close_row_menu(window, cx);
+        self.close_repo_switcher(window, cx);
         self.sidebar_collapsed = !self.sidebar_collapsed;
         if self.sidebar_collapsed && self.sidebar_focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
@@ -494,12 +508,16 @@ impl Sift {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(review) = &self.review {
             self.revalidate_pull_request = true;
+            let repo = review.request.repo.clone();
             let request = self
                 .workspace
                 .active_tab()
                 .map(|tab| tab.request.clone())
                 .unwrap_or_else(|| review.request.clone());
+            self.refresh_queue(&repo, true, window, cx);
             self.load_review(request, self.file.clone(), window, cx);
+        } else if let Some(repo) = self.workspace.active_repo().map(str::to_owned) {
+            self.refresh_queue(&repo, true, window, cx);
         }
     }
 
@@ -539,6 +557,7 @@ impl Sift {
             Some("removeProject") => {
                 if let Some(repo) = action["repo"].as_str() {
                     self.workspace.remove_project(repo);
+                    self.forget_repo_queue(repo);
                     self.file_list
                         .update(cx, |list, _| list.forget_repository(repo));
                     self.working_tree_revisions.remove(repo);
@@ -600,6 +619,8 @@ impl Sift {
         if self.branch_popover.is_open() {
             self.close_branch_popover(window, cx);
         }
+        self.close_row_menu(window, cx);
+        self.close_repo_switcher(window, cx);
         self.folder_picker_open = true;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -638,12 +659,13 @@ impl Sift {
         .detach();
     }
 
-    fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading || self.submitting {
             return;
         }
         let Some(review) = &self.review else { return };
         let request = review.request.clone();
+        let fetch_repo = request.repo.clone();
         let epoch = self.review_epoch;
         self.submitting = true;
         self.rpc(
@@ -659,6 +681,7 @@ impl Sift {
                     if value.get("request").is_some() {
                         match decode(value["request"].clone()) {
                             Ok(request) => {
+                                this.refresh_queue(&fetch_repo, true, window, cx);
                                 this.load_review(request, this.file.clone(), window, cx)
                             }
                             Err(error) => this.error = Some(error),
