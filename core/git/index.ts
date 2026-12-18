@@ -44,7 +44,7 @@ export {
   parseDiffSummary,
   reviewKey,
 } from './review';
-export { filePatch, reviewPatches } from './patch';
+export { filePatch, reviewDigest, reviewPatches } from './patch';
 export { listUntrackedFiles } from './untracked';
 export { listCommits } from './commits';
 export {
