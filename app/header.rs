@@ -1,11 +1,11 @@
-use super::*;
-use super::branch_comparison::branch_comparison;
-use super::controls::*;
-use super::popover::*;
-use super::pr_actions::pr_status_style;
-use super::sidebar::SIDEBAR_WIDTH;
+use crate::branches::comparison::branch_comparison;
 use crate::model::PullRequest;
-use crate::theme::*;
+use crate::pr_actions::pr_status_style;
+use crate::sidebar::SIDEBAR_WIDTH;
+use crate::sift::*;
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use crate::ui::theme::*;
 use gpui_kit::{
     assets::IconName,
     base::{Button as BaseButton, Popup},
@@ -14,20 +14,22 @@ use gpui_kit::{
         text::{TextView, TextViewStyle},
     },
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
 
 const COLLAPSED_HEADER_WIDTH: f32 = 112.;
 // Match the spacing between header pills.
-pub(super) const PR_DESCRIPTION_GAP: f32 = UI_SPACING;
-pub(super) const PR_CARD_GAP: f32 = 2.;
+pub(crate) const PR_DESCRIPTION_GAP: f32 = UI_SPACING;
+pub(crate) const PR_CARD_GAP: f32 = 2.;
 const PR_CARD_PADDING_Y: f32 = 8.;
-pub(super) const PR_CARD_LINK_INSET: f32 = 4.;
+pub(crate) const PR_CARD_LINK_INSET: f32 = 4.;
 
 const PR_CARD_CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[derive(IntoElement)]
-pub(super) struct PrDescription {
-    pub(super) id: SharedString,
-    pub(super) pull_request: PullRequest,
+pub(crate) struct PrDescription {
+    pub(crate) id: SharedString,
+    pub(crate) pull_request: PullRequest,
 }
 
 impl RenderOnce for PrDescription {
@@ -215,7 +217,7 @@ impl Sift {
         .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)))
     }
 
-    pub(super) fn review_header(
+    pub(crate) fn review_header(
         &self,
         sidebar_openness: f32,
         window: &mut Window,
@@ -367,7 +369,7 @@ impl Sift {
             )
     }
 
-    pub(super) fn diff_view_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn diff_view_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let split = self.diff.read(cx).is_split(cx);
         let wrap = self.diff.read(cx).wraps_lines();
         let single_file = self.diff.read(cx).is_single_file();

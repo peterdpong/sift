@@ -1,8 +1,11 @@
-use super::*;
+use crate::model::*;
+use crate::sift::*;
+use gpui_kit::*;
+use serde_json::json;
 use std::time::Duration;
 
 impl Sift {
-    pub(super) fn start_working_tree_updates(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_working_tree_updates(&mut self, window: &Window, cx: &mut Context<Self>) {
         self._working_tree_poll = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -67,7 +70,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn apply_working_tree_states(
+    pub(crate) fn apply_working_tree_states(
         &mut self,
         active_repo: Option<&str>,
         states: Vec<Option<WorkingTreeState>>,

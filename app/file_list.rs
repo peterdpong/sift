@@ -1,8 +1,6 @@
-use super::controls::*;
-use super::file_tree::{self, EntryKind, FileTreeCache, TreeEntry};
-use crate::{model::File, theme::*};
-use gpui_kit::prelude::*;
-use gpui_kit::*;
+use crate::{model::File, ui::theme::*};
+use crate::file_tree::{self, EntryKind, FileTreeCache, TreeEntry};
+use crate::ui::controls::*;
 use gpui_kit::{
     assets::IconName,
     base::Button as BaseButton,
@@ -11,16 +9,18 @@ use gpui_kit::{
         input::{Input, InputState},
     },
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
 
-pub(super) enum FileListEvent {
+pub(crate) enum FileListEvent {
     Selected(String),
 }
 
-pub(super) struct FileList {
+pub(crate) struct FileList {
     repo: String,
     filter: Entity<InputState>,
     filter_text: String,
@@ -39,7 +39,7 @@ pub(super) struct FileList {
 impl EventEmitter<FileListEvent> for FileList {}
 
 impl FileList {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file…"));
         let subscription = cx.observe(&filter, |this, filter, cx| {
             let value = filter.read(cx).value().to_string();
@@ -70,7 +70,7 @@ impl FileList {
         }
     }
 
-    pub(super) fn set_review(
+    pub(crate) fn set_review(
         &mut self,
         repo: &str,
         files: &[File],
@@ -92,13 +92,13 @@ impl FileList {
         cx.notify();
     }
 
-    pub(super) fn update_files(&mut self, files: &[File], cx: &mut Context<Self>) {
+    pub(crate) fn update_files(&mut self, files: &[File], cx: &mut Context<Self>) {
         if self.tree.set_files(files) {
             cx.notify();
         }
     }
 
-    pub(super) fn sync_status(
+    pub(crate) fn sync_status(
         &mut self,
         selected: Option<&str>,
         viewed: &HashMap<String, String>,
@@ -114,19 +114,19 @@ impl FileList {
         }
     }
 
-    pub(super) fn counts(&self) -> (usize, usize) {
+    pub(crate) fn counts(&self) -> (usize, usize) {
         (self.tree.added, self.tree.removed)
     }
 
-    pub(super) fn file_counts(&self, path: &str) -> Option<(usize, usize)> {
+    pub(crate) fn file_counts(&self, path: &str) -> Option<(usize, usize)> {
         self.tree.file(path).map(|file| (file.added, file.removed))
     }
 
-    pub(super) fn forget_repository(&mut self, repo: &str) {
+    pub(crate) fn forget_repository(&mut self, repo: &str) {
         self.collapsed_folders.remove(repo);
     }
 
-    pub(super) fn select_file(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(crate) fn select_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let mut revealed = false;
         if let Some(collapsed) = self.collapsed_folders.get_mut(&self.repo) {
             revealed |= file_tree::reveal_file(collapsed, path);
@@ -144,7 +144,7 @@ impl FileList {
         cx.notify();
     }
 
-    pub(super) fn adjacent_file(
+    pub(crate) fn adjacent_file(
         &mut self,
         current: Option<&str>,
         direction: isize,
@@ -424,7 +424,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
 
         let (host, cx) = cx.add_window_view(|window, cx| Host {
@@ -492,7 +492,7 @@ mod tests {
 
         cx.update(|cx| {
             gpui_kit::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
 
         let (host, cx) = cx.add_window_view(|window, cx| Host {

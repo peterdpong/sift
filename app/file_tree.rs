@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 /// Rebuild structure only when files/filter change, and rows only on expansion changes.
 #[derive(Default)]
-pub(super) struct FileTreeCache {
+pub(crate) struct FileTreeCache {
     files: Vec<File>,
     file_indices: HashMap<String, usize>,
     tree: FileTree,
@@ -75,19 +75,19 @@ impl FileTreeCache {
 }
 
 #[derive(Default)]
-pub(super) struct FileTree {
+pub(crate) struct FileTree {
     folders: BTreeMap<String, FileTree>,
     files: BTreeMap<String, File>,
 }
 
-pub(super) struct TreeEntry {
+pub(crate) struct TreeEntry {
     pub path: String,
     pub label: String,
     pub depth: usize,
     pub kind: EntryKind,
 }
 
-pub(super) enum EntryKind {
+pub(crate) enum EntryKind {
     Folder { expanded: bool },
     File(File),
 }
@@ -157,7 +157,7 @@ impl FileTree {
     }
 }
 
-pub(super) fn tree_order(a: &str, b: &str) -> Ordering {
+pub(crate) fn tree_order(a: &str, b: &str) -> Ordering {
     let mut a = a.split('/').peekable();
     let mut b = b.split('/').peekable();
     loop {
@@ -175,7 +175,7 @@ pub(super) fn tree_order(a: &str, b: &str) -> Ordering {
     }
 }
 
-pub(super) fn reveal_file(collapsed: &mut HashSet<String>, path: &str) -> bool {
+pub(crate) fn reveal_file(collapsed: &mut HashSet<String>, path: &str) -> bool {
     let mut changed = false;
     for (index, _) in path.match_indices('/') {
         changed |= collapsed.remove(&path[..index]);

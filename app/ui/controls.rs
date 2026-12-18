@@ -1,28 +1,28 @@
+use crate::ui::theme::*;
 use super::popover::{DROPDOWN_ITEM_PADDING, DROPDOWN_ITEM_RADIUS};
 use super::tooltip::TooltipExt as _;
-use crate::theme::*;
-use gpui_kit::prelude::*;
-use gpui_kit::*;
 use gpui_kit::{
     assets::IconName,
     base::{Button as BaseButton, motion},
     component::{Icon, Sizable as _, spinner::Spinner},
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
 
-pub(super) const LIST_ROW_HEIGHT: f32 = 26.;
-pub(super) const HEADER_PILL_LINE_HEIGHT: f32 = 16.;
-pub(super) const PILL_ICON_SIZE: f32 = 13.;
+pub(crate) const LIST_ROW_HEIGHT: f32 = 26.;
+pub(crate) const HEADER_PILL_LINE_HEIGHT: f32 = 16.;
+pub(crate) const PILL_ICON_SIZE: f32 = 13.;
 const PILL_ICON_INSET: f32 = 4.;
-pub(super) const HEADER_PILL_HEIGHT: f32 = PILL_ICON_SIZE + PILL_ICON_INSET * 2. + 2.;
+pub(crate) const HEADER_PILL_HEIGHT: f32 = PILL_ICON_SIZE + PILL_ICON_INSET * 2. + 2.;
 // Include the shared outer inset above/below the pills and the bottom border.
-pub(super) const HEADER_HEIGHT: f32 = HEADER_PILL_HEIGHT + UI_SPACING * 2. + 1.;
-pub(super) const HEADER_PILL_PADDING: f32 = 10.;
+pub(crate) const HEADER_HEIGHT: f32 = HEADER_PILL_HEIGHT + UI_SPACING * 2. + 1.;
+pub(crate) const HEADER_PILL_PADDING: f32 = 10.;
 const FILE_HEADER_HEIGHT: f32 = CONTROL_HEIGHT + UI_SPACING * 2. + 1.;
 
 #[derive(IntoElement)]
-pub(super) struct FolderIcon {
-    pub(super) id: SharedString,
-    pub(super) expanded: bool,
+pub(crate) struct FolderIcon {
+    pub(crate) id: SharedString,
+    pub(crate) expanded: bool,
 }
 
 impl RenderOnce for FolderIcon {
@@ -59,17 +59,17 @@ impl RenderOnce for FolderIcon {
     }
 }
 
-pub(super) const MOTION_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
+pub(crate) const MOTION_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
 
-pub(super) fn motion_transition() -> motion::Transition {
+pub(crate) fn motion_transition() -> motion::Transition {
     motion::Transition::new(MOTION_DURATION).ease(ease_out_quint())
 }
 
-pub(super) fn row() -> Div {
+pub(crate) fn row() -> Div {
     div().flex().items_center().gap_2()
 }
 
-pub(super) fn empty_state(content: impl IntoElement) -> Div {
+pub(crate) fn empty_state(content: impl IntoElement) -> Div {
     column()
         .size_full()
         .items_center()
@@ -86,7 +86,7 @@ pub(super) fn empty_state(content: impl IntoElement) -> Div {
         )
 }
 
-pub(super) fn empty_state_action(label: impl IntoElement, button: impl IntoElement) -> Div {
+pub(crate) fn empty_state_action(label: impl IntoElement, button: impl IntoElement) -> Div {
     column()
         .size_full()
         .items_center()
@@ -106,7 +106,7 @@ pub(super) fn empty_state_action(label: impl IntoElement, button: impl IntoEleme
         .child(div().flex_1())
 }
 
-pub(super) fn list_empty_state(label: impl Into<SharedString>) -> Div {
+pub(crate) fn list_empty_state(label: impl Into<SharedString>) -> Div {
     div()
         .py(px(4.))
         .px(px(8.))
@@ -116,22 +116,22 @@ pub(super) fn list_empty_state(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-pub(super) fn loading_spinner() -> Spinner {
+pub(crate) fn loading_spinner() -> Spinner {
     Spinner::new()
         .icon(Icon::new(IconName::LoaderCircle))
         .color(rgb(palette().muted).into())
         .with_size(px(16.))
 }
 
-pub(super) fn shortcut_hint(keys: &'static str) -> Div {
+pub(crate) fn shortcut_hint(keys: &'static str) -> Div {
     div().text_color(rgb(palette().muted)).child(keys)
 }
 
-pub(super) fn column() -> Div {
+pub(crate) fn column() -> Div {
     div().flex().flex_col()
 }
 
-pub(super) fn file_header_row() -> Div {
+pub(crate) fn file_header_row() -> Div {
     row()
         .h(px(FILE_HEADER_HEIGHT))
         .flex_shrink_0()
@@ -144,7 +144,7 @@ pub(super) fn file_header_row() -> Div {
         .line_height(px(HEADER_PILL_LINE_HEIGHT))
 }
 
-pub(super) fn selected_surface<T: Styled>(element: T) -> T {
+pub(crate) fn selected_surface<T: Styled>(element: T) -> T {
     element
         .bg(rgb(palette().selected))
         .border_1()
@@ -153,7 +153,7 @@ pub(super) fn selected_surface<T: Styled>(element: T) -> T {
         .shadow_sm()
 }
 
-pub(super) fn viewed_button(viewed: bool, disabled: bool) -> BaseButton {
+pub(crate) fn viewed_button(viewed: bool, disabled: bool) -> BaseButton {
     pill(BaseButton::new("viewed"))
         .flex_shrink_0()
         .border_color(rgb(palette().control_border))
@@ -201,7 +201,7 @@ pub(super) fn viewed_button(viewed: bool, disabled: bool) -> BaseButton {
         .child("Viewed")
 }
 
-pub(super) fn icon_actions() -> Div {
+pub(crate) fn icon_actions() -> Div {
     row().gap(px(UI_SPACING)).flex_shrink_0()
 }
 
@@ -223,7 +223,7 @@ fn pill_hover<T: Styled>(style: T) -> T {
         .border_color(rgb(palette().selected_border))
 }
 
-pub(super) fn pill_surface<T: InteractiveElement + Styled>(element: T) -> T {
+pub(crate) fn pill_surface<T: InteractiveElement + Styled>(element: T) -> T {
     pill(element)
         .bg(rgb(palette().surface))
         .border_color(rgb(palette().control_border))
@@ -231,17 +231,17 @@ pub(super) fn pill_surface<T: InteractiveElement + Styled>(element: T) -> T {
         .hover(pill_hover)
 }
 
-pub(super) fn interactive_pill() -> Div {
+pub(crate) fn interactive_pill() -> Div {
     pill_surface(row())
 }
 
-pub(super) fn static_pill() -> Div {
+pub(crate) fn static_pill() -> Div {
     pill(row())
         .border_color(rgb(palette().border))
         .text_color(rgb(palette().text))
 }
 
-pub(super) fn menu_row_surface<T: InteractiveElement + Styled>(element: T, selected: bool) -> T {
+pub(crate) fn menu_row_surface<T: InteractiveElement + Styled>(element: T, selected: bool) -> T {
     let element = element
         .w_full()
         .flex_shrink_0()
@@ -272,12 +272,12 @@ fn menu_row_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
 }
 
 /// Single-line option row in dropdown menus and popover sidebars.
-pub(super) fn menu_item(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+pub(crate) fn menu_item(id: impl Into<ElementId>, selected: bool) -> BaseButton {
     menu_row_button(id, selected).h(px(HEADER_PILL_HEIGHT))
 }
 
 /// Single-line dropdown menu action row with a leading icon and debug selector.
-pub(super) fn icon_menu_item(
+pub(crate) fn icon_menu_item(
     id: impl Into<SharedString>,
     icon: IconName,
     label: &'static str,
@@ -286,7 +286,7 @@ pub(super) fn icon_menu_item(
 }
 
 /// Destructive single-line dropdown menu action row.
-pub(super) fn danger_menu_item(
+pub(crate) fn danger_menu_item(
     id: impl Into<SharedString>,
     icon: IconName,
     label: &'static str,
@@ -317,11 +317,11 @@ fn icon_menu_item_styled(
 }
 
 /// Two-line option row in dropdown pickers.
-pub(super) fn choice_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
+pub(crate) fn choice_button(id: impl Into<ElementId>, selected: bool) -> BaseButton {
     menu_row_button(id, selected).h(px(CHOICE_ROW_HEIGHT))
 }
 
-pub(super) fn icon_button(
+pub(crate) fn icon_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: IconName,
@@ -330,7 +330,7 @@ pub(super) fn icon_button(
     icon_button_base(id, label.clone(), icon).with_tooltip(label)
 }
 
-pub(super) fn shortcut_icon_button(
+pub(crate) fn shortcut_icon_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: IconName,
@@ -360,7 +360,7 @@ fn icon_button_base(id: impl Into<ElementId>, label: SharedString, icon: IconNam
         .accessibility_label(label)
 }
 
-pub(super) fn dropdown_pill_button(
+pub(crate) fn dropdown_pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     open: bool,
@@ -371,7 +371,7 @@ pub(super) fn dropdown_pill_button(
         .child(dropdown_chevron())
 }
 
-pub(super) fn icon_dropdown_pill_button(
+pub(crate) fn icon_dropdown_pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: impl IntoElement,
@@ -401,7 +401,7 @@ fn dropdown_chevron() -> Icon {
         .text_color(rgb(palette().muted))
 }
 
-pub(super) fn pill_button(
+pub(crate) fn pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: Option<IconName>,
@@ -423,7 +423,7 @@ pub(super) fn pill_button(
         .child(label)
 }
 
-pub(super) fn icon_pill_button(
+pub(crate) fn icon_pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: IconName,
@@ -432,7 +432,7 @@ pub(super) fn icon_pill_button(
     icon_pill_button_base(id, label.clone(), icon).with_tooltip(label)
 }
 
-pub(super) fn shortcut_icon_pill_button(
+pub(crate) fn shortcut_icon_pill_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: IconName,
@@ -473,7 +473,7 @@ const PILL_TEXT_SIZE: f32 = 12.;
 /// Slides a header pill to its new width when its content changes. Returns the
 /// width while sliding, or `None` once settled. `fixed_width` is everything
 /// except the label: padding, border, icons and gaps.
-pub(super) fn sliding_pill_width(
+pub(crate) fn sliding_pill_width(
     id: &'static str,
     label: &str,
     fixed_width: f32,
@@ -519,7 +519,7 @@ pub(super) fn sliding_pill_width(
 const COPIED_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 
 #[derive(IntoElement)]
-pub(super) struct CopyButton {
+pub(crate) struct CopyButton {
     id: SharedString,
     text: SharedString,
     label: SharedString,
@@ -527,7 +527,7 @@ pub(super) struct CopyButton {
 }
 
 impl CopyButton {
-    pub(super) fn new(
+    pub(crate) fn new(
         id: impl Into<SharedString>,
         text: impl Into<SharedString>,
         label: impl Into<SharedString>,

@@ -1,18 +1,18 @@
+use crate::ui::theme::*;
 use super::controls::*;
-use crate::theme::*;
+use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Popover, Popup, motion};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::*;
 
 const POPOVER_RISE: f32 = 6.;
-pub(super) const POPOVER_ITEM_GAP: f32 = 2.;
-pub(super) const DROPDOWN_PADDING: f32 = 4.;
-pub(super) const DROPDOWN_ITEM_RADIUS: f32 = CONTROL_RADIUS - 2.;
-pub(super) const DROPDOWN_ITEM_PADDING: f32 = 6.;
+pub(crate) const POPOVER_ITEM_GAP: f32 = 2.;
+pub(crate) const DROPDOWN_PADDING: f32 = 4.;
+pub(crate) const DROPDOWN_ITEM_RADIUS: f32 = CONTROL_RADIUS - 2.;
+pub(crate) const DROPDOWN_ITEM_PADDING: f32 = 6.;
 
-pub(super) fn popover_surface() -> Div {
+pub(crate) fn popover_surface() -> Div {
     column()
         .bg(rgb(palette().surface))
         .border_1()
@@ -25,11 +25,11 @@ pub(super) fn popover_surface() -> Div {
         .shadow_lg()
 }
 
-pub(super) fn dropdown_surface() -> Div {
+pub(crate) fn dropdown_surface() -> Div {
     popover_surface().rounded(px(CONTROL_RADIUS))
 }
 
-pub(super) fn popover_header() -> Div {
+pub(crate) fn popover_header() -> Div {
     row()
         .h(px(HEADER_HEIGHT))
         .flex_shrink_0()
@@ -39,7 +39,7 @@ pub(super) fn popover_header() -> Div {
         .border_color(rgb(palette().border))
 }
 
-pub(super) fn popover_footer() -> Div {
+pub(crate) fn popover_footer() -> Div {
     div()
         .px(px(POPOVER_PADDING))
         .py(px(UI_SPACING))
@@ -48,7 +48,7 @@ pub(super) fn popover_footer() -> Div {
         .border_color(rgb(palette().border))
 }
 
-pub(super) fn popover_divider() -> Div {
+pub(crate) fn popover_divider() -> Div {
     div()
         .h(px(1.))
         .w_full()
@@ -56,11 +56,11 @@ pub(super) fn popover_divider() -> Div {
         .bg(rgb(palette().border))
 }
 
-pub(super) fn popover_menu_section() -> Div {
+pub(crate) fn popover_menu_section() -> Div {
     column().p(px(DROPDOWN_PADDING)).gap(px(POPOVER_ITEM_GAP))
 }
 
-pub(super) fn popover_section_heading(label: impl Into<SharedString>) -> Div {
+pub(crate) fn popover_section_heading(label: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(11.))
         .line_height(px(14.))
@@ -69,7 +69,7 @@ pub(super) fn popover_section_heading(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-pub(super) fn popover_status(message: impl Into<SharedString>) -> Div {
+pub(crate) fn popover_status(message: impl Into<SharedString>) -> Div {
     div()
         .px(px(DROPDOWN_ITEM_PADDING + 1.))
         .py(px(3.))
@@ -77,7 +77,7 @@ pub(super) fn popover_status(message: impl Into<SharedString>) -> Div {
         .child(message.into())
 }
 
-pub(super) fn menu_check_slot(selected: bool) -> Div {
+pub(crate) fn menu_check_slot(selected: bool) -> Div {
     div()
         .size(px(PILL_ICON_SIZE))
         .flex_shrink_0()
@@ -90,7 +90,7 @@ pub(super) fn menu_check_slot(selected: bool) -> Div {
         })
 }
 
-pub(super) fn choice_item_body(
+pub(crate) fn choice_item_body(
     title: impl Into<SharedString>,
     subtitle: impl IntoElement,
 ) -> Div {
@@ -115,13 +115,13 @@ pub(super) fn choice_item_body(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct PopoverMotion {
+pub(crate) struct PopoverMotion {
     progress: f32,
     visible: bool,
 }
 
 impl PopoverMotion {
-    pub(super) fn new(
+    pub(crate) fn new(
         id: impl Into<SharedString>,
         open: bool,
         window: &mut Window,
@@ -137,24 +137,24 @@ impl PopoverMotion {
         }
     }
 
-    pub(super) fn visible(&self) -> bool {
+    pub(crate) fn visible(&self) -> bool {
         self.visible
     }
 
-    pub(super) fn fade(&self, content: Div) -> Div {
+    pub(crate) fn fade(&self, content: Div) -> Div {
         content.opacity(self.progress)
     }
 
-    pub(super) fn apply(&self, content: impl IntoElement) -> Div {
+    pub(crate) fn apply(&self, content: impl IntoElement) -> Div {
         self.surface(content.into_any_element(), true)
     }
 
     /// Like `apply`, but shields the content from input while it fades out.
-    pub(super) fn apply_exiting(&self, content: impl IntoElement) -> Div {
+    pub(crate) fn apply_exiting(&self, content: impl IntoElement) -> Div {
         self.surface(content.into_any_element(), false)
     }
 
-    pub(super) fn surface(&self, content: AnyElement, interactive: bool) -> Div {
+    pub(crate) fn surface(&self, content: AnyElement, interactive: bool) -> Div {
         div()
             .relative()
             .top(px(-POPOVER_RISE * (1. - self.progress)))
@@ -172,14 +172,14 @@ impl PopoverMotion {
     }
 }
 
-pub(super) struct AnimatedPopover {
+pub(crate) struct AnimatedPopover {
     id: SharedString,
     open: bool,
     motion: PopoverMotion,
 }
 
 impl AnimatedPopover {
-    pub(super) fn new(
+    pub(crate) fn new(
         id: impl Into<SharedString>,
         open: bool,
         window: &mut Window,
@@ -191,15 +191,15 @@ impl AnimatedPopover {
         Self { id, open, motion }
     }
 
-    pub(super) fn visible(&self) -> bool {
+    pub(crate) fn visible(&self) -> bool {
         self.motion.visible()
     }
 
-    pub(super) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         self.open
     }
 
-    pub(super) fn render(self, popover: Popover, content: Option<impl IntoElement>) -> Popup {
+    pub(crate) fn render(self, popover: Popover, content: Option<impl IntoElement>) -> Popup {
         let Self { id, open, motion } = self;
         let content = content
             .filter(|_| motion.visible())
@@ -233,15 +233,15 @@ impl AnimatedPopover {
 /// Shared open/close delay state for hover-triggered popovers whose content can
 /// itself be hovered (e.g. header PR cards and sidebar queue hover cards).
 #[derive(Default)]
-pub(super) struct HoverCardState {
-    pub(super) open: bool,
-    pub(super) trigger_hovered: bool,
-    pub(super) content_hovered: bool,
+pub(crate) struct HoverCardState {
+    pub(crate) open: bool,
+    pub(crate) trigger_hovered: bool,
+    pub(crate) content_hovered: bool,
     pending_task: Option<Task<()>>,
 }
 
 impl HoverCardState {
-    pub(super) fn update_hover(
+    pub(crate) fn update_hover(
         &mut self,
         suppressed: bool,
         open_delay: std::time::Duration,

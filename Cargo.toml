@@ -7,7 +7,7 @@ default-run = "sift"
 
 [[bin]]
 name = "sift"
-path = "native/main.rs"
+path = "app/main.rs"
 
 [dependencies]
 gpui-kit = { version = "=0.8.1", features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-markdown"] }

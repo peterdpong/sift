@@ -1,16 +1,20 @@
-use super::*;
-use super::branch_popover::BranchForm;
-use super::controls::*;
-use super::popover::*;
-use super::sidebar::SIDEBAR_WIDTH;
-use crate::theme::*;
+use crate::branches::popover::BranchForm;
+use crate::diff_view::{DiffFileStatus, DiffViewStatus};
+use crate::sidebar::SIDEBAR_WIDTH;
+use crate::sift::*;
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use crate::ui::theme::*;
 use gpui_kit::{
     assets::IconName,
     base::{Popover, motion},
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
+use serde_json::json;
 
 impl Sift {
-    pub(super) fn render_branch_popover(
+    pub(crate) fn render_branch_popover(
         &self,
         repo: &str,
         project_name: &str,
@@ -297,8 +301,8 @@ impl Render for Sift {
 #[cfg(test)]
 mod tests {
     use super::Sift;
-    use crate::app::controls::MOTION_DURATION;
-    use crate::app::{FileList, DiffView};
+    use crate::ui::controls::MOTION_DURATION;
+    use crate::{diff_view::DiffView, file_list::FileList};
     use crate::{
         model::{File, FilePatch, Review, ReviewState},
         workspace_state::WorkspaceState,
@@ -346,7 +350,7 @@ mod tests {
         file_list.update(cx, |list, cx| list.set_review("", &files, window, cx));
         let diff = cx.new(DiffView::new);
         let mut subscriptions = Sift::subscribe_to_views(&file_list, &diff, window, cx);
-        let (queue, queue_sub) = super::ReviewQueueState::new(window, cx);
+        let (queue, queue_sub) = crate::sidebar::ReviewQueueState::new(window, cx);
         subscriptions.push(queue_sub);
         Sift {
             sidebar_collapsed: false,
@@ -378,7 +382,7 @@ mod tests {
             revalidate_pull_request: false,
             pr_actions: Default::default(),
             focus: cx.focus_handle(),
-            branch_popover: super::BranchPopover::new(cx),
+            branch_popover: crate::branches::popover::BranchPopover::new(cx),
             command_palette: None,
             command_palette_open: false,
             folder_picker_open: false,
@@ -413,8 +417,8 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
-            crate::app::bind_shortcuts(cx);
+            crate::ui::theme::init(cx);
+            crate::sift::bind_shortcuts(cx);
         });
         let tab = |id: &str, kind, label: &str| ReviewTab {
             id: id.into(),
@@ -525,8 +529,8 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
-            crate::app::bind_shortcuts(cx);
+            crate::ui::theme::init(cx);
+            crate::sift::bind_shortcuts(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut app = fixture(window, cx);
@@ -584,7 +588,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut app = fixture(window, cx);
@@ -640,7 +644,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (view, cx) = cx.add_window_view(fixture);
         cx.update(|window, cx| {
@@ -665,7 +669,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (view, cx) = cx.add_window_view(fixture);
         cx.update(|window, cx| {
@@ -706,7 +710,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let data_dir =
             std::env::temp_dir().join(format!("sift-pending-patch-{}", std::process::id()));
@@ -847,7 +851,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (_, cx) = cx.add_window_view(|window, cx| {
             let mut app = fixture(window, cx);
@@ -860,7 +864,7 @@ mod tests {
         let base = cx.debug_bounds("branch-base").unwrap();
         let head = cx.debug_bounds("branch-head").unwrap();
         let copy = cx.debug_bounds("copy-branch").unwrap();
-        let height = px(crate::app::controls::HEADER_PILL_HEIGHT);
+        let height = px(crate::ui::controls::HEADER_PILL_HEIGHT);
         assert_eq!((base.size.height, head.size.height), (height, height));
         assert_eq!(base.top(), head.top(), "keep both pills on one line");
         assert!(base.right() < head.left(), "base before head");
@@ -868,12 +872,12 @@ mod tests {
         let counts = cx.debug_bounds("diff-line-counts").unwrap();
         assert_eq!(
             base.left() - header.left(),
-            px(crate::theme::UI_SPACING),
+            px(crate::ui::theme::UI_SPACING),
             "start the base pill at the header's inset, like the boxes around it"
         );
         assert_eq!(
             counts.top() - base.bottom(),
-            px(crate::theme::UI_SPACING),
+            px(crate::ui::theme::UI_SPACING),
             "space the counts below the pills"
         );
         assert_eq!(
@@ -898,7 +902,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
             // Check final geometry without depending on animation wall time.
             cx.set_reduce_motion(true);
         });
@@ -947,7 +951,7 @@ mod tests {
         draw(cx);
         let settled = cx.debug_bounds("pr-description-content").unwrap();
         let link = cx.debug_bounds("open-pr-browser").unwrap();
-        let inset = px(crate::app::header::PR_CARD_LINK_INSET);
+        let inset = px(crate::header::PR_CARD_LINK_INSET);
         assert_eq!(
             (link.top() - settled.top(), settled.right() - link.right()),
             (inset, inset),
@@ -956,8 +960,8 @@ mod tests {
         let title = cx.debug_bounds("pr-card-title").unwrap();
         let meta = cx.debug_bounds("pr-card-meta").unwrap();
         let description = cx.debug_bounds("pr-card-description").unwrap();
-        let line = px(crate::app::controls::HEADER_PILL_LINE_HEIGHT);
-        let gap = px(crate::app::header::PR_CARD_GAP);
+        let line = px(crate::ui::controls::HEADER_PILL_LINE_HEIGHT);
+        let gap = px(crate::header::PR_CARD_GAP);
         assert_eq!((title.size.height, meta.size.height), (line, line));
         assert_eq!(meta.top() - title.bottom(), gap, "title to meta");
         assert_eq!(
@@ -972,7 +976,7 @@ mod tests {
         );
         assert_eq!(settled.left(), pill.left(), "align with the title pill");
         assert!(
-            (settled.top() - pill.bottom() - px(crate::app::header::PR_DESCRIPTION_GAP)).abs() <= px(1.),
+            (settled.top() - pill.bottom() - px(crate::header::PR_DESCRIPTION_GAP)).abs() <= px(1.),
             "leave the pill gap, allowing for pixel rounding: {pill:?}, {settled:?}"
         );
 
@@ -1017,7 +1021,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| HeaderHost {
             view: cx.new(|cx| {
@@ -1091,7 +1095,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| HeaderHost {
             view: cx.new(|cx| {
@@ -1132,7 +1136,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| HeaderHost {
             view: cx.new(|cx| {
@@ -1191,12 +1195,12 @@ mod tests {
         );
         assert_eq!(
             all_commits.left() - menu.left(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             "inset menu items by the dropdown padding plus border"
         );
         assert_eq!(
             menu.right() - all_commits.right(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             "inset menu items symmetrically on the right"
         );
 
@@ -1236,7 +1240,7 @@ mod tests {
                     .child(
                         super::interactive_pill()
                             .w(px(200.))
-                            .child(crate::app::header::PrDescription {
+                            .child(crate::header::PrDescription {
                                 id: "animated-pr-description".into(),
                                 pull_request: crate::model::PullRequest {
                                     number: 14,
@@ -1250,7 +1254,7 @@ mod tests {
         }
         cx.update(|cx| {
             gpui_kit::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let (_, cx) = cx.add_window_view(|_, _| Host);
         draw(cx);
@@ -1309,7 +1313,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let data_dir = std::env::temp_dir().join(format!("sift-settings-{}", std::process::id()));
         let (view, cx) = cx.add_window_view(|window, cx| Sift {
@@ -1363,12 +1367,12 @@ mod tests {
 
     #[gpui::test]
     fn pr_actions_offer_draft_toggle_and_confirm_merges(cx: &mut TestAppContext) {
-        use crate::app::pr_actions::MergeMethod;
+        use crate::pr_actions::MergeMethod;
 
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
         let url = "https://github.com/sift-test/widget/pull/7".to_string();
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -1398,12 +1402,12 @@ mod tests {
         );
         assert_eq!(
             draft.left() - menu.left(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             "inset PR menu rows by the dropdown padding plus border"
         );
         assert_eq!(
             menu.right() - draft.right(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             "inset PR menu rows symmetrically on the right"
         );
 
@@ -1443,7 +1447,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
             cx.set_reduce_motion(true);
         });
 
@@ -1556,7 +1560,7 @@ mod tests {
         draw(cx);
         let card = cx.debug_bounds("queue-pr-/repo-42-card").unwrap();
         assert!(
-            (card.left() - px(super::SIDEBAR_WIDTH + crate::theme::UI_SPACING)).abs() <= px(0.5),
+            (card.left() - px(super::SIDEBAR_WIDTH + crate::ui::theme::UI_SPACING)).abs() <= px(0.5),
             "hover card aligns with the header pills to the right of the sidebar: {pr42:?}, {card:?}"
         );
 
@@ -1609,7 +1613,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
             cx.set_reduce_motion(true);
         });
 
@@ -1661,12 +1665,12 @@ mod tests {
             );
             assert_eq!(
                 item.left() - menu.left(),
-                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                px(crate::ui::popover::DROPDOWN_PADDING + 1.),
                 "inset repo switcher rows by the dropdown padding plus border"
             );
             assert_eq!(
                 menu.right() - item.right(),
-                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                px(crate::ui::popover::DROPDOWN_PADDING + 1.),
                 "inset repo switcher rows symmetrically on the right"
             );
         }
@@ -1687,11 +1691,11 @@ mod tests {
             assert_eq!(item.size.height, px(super::HEADER_PILL_HEIGHT));
             assert_eq!(
                 item.left() - row_menu.left(),
-                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             );
             assert_eq!(
                 row_menu.right() - item.right(),
-                px(crate::app::popover::DROPDOWN_PADDING + 1.),
+                px(crate::ui::popover::DROPDOWN_PADDING + 1.),
             );
         }
 
@@ -1727,7 +1731,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
             cx.set_reduce_motion(true);
         });
 
@@ -1811,11 +1815,11 @@ mod tests {
         assert_eq!(delete_btn.size.height, px(super::HEADER_PILL_HEIGHT));
         assert_eq!(
             delete_btn.left() - menu.left(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
         );
         assert_eq!(
             menu.right() - delete_btn.right(),
-            px(crate::app::popover::DROPDOWN_PADDING + 1.),
+            px(crate::ui::popover::DROPDOWN_PADDING + 1.),
         );
 
         cx.simulate_click(delete_btn.center(), Default::default());
@@ -1869,7 +1873,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::diff::init(cx);
-            crate::theme::init(cx);
+            crate::ui::theme::init(cx);
         });
 
         let (view, cx) = cx.add_window_view(|window, cx| {

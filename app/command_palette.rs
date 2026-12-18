@@ -1,15 +1,19 @@
-use super::controls::*;
-use super::popover::{PopoverMotion, popover_surface};
-use super::sidebar::visible_local_branches;
-use super::*;
 use crate::model::{PullRequestQueueItem, PullRequestQueueRole};
-use crate::theme::*;
+use crate::model::*;
+use crate::sidebar::visible_local_branches;
+use crate::sift::*;
+use crate::ui::controls::*;
+use crate::ui::popover::{PopoverMotion, popover_surface};
+use crate::ui::theme::*;
 use crate::workspace_state::TabKind;
+use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     Disableable as _, Icon,
     command::{Command, CommandGroup, CommandItem, CommandState},
 };
+use gpui_kit::prelude::*;
+use serde_json::json;
 
 const PALETTE_WIDTH: f32 = 560.;
 const PALETTE_TOP: f32 = 72.;
@@ -62,7 +66,7 @@ fn palette_item(
 }
 
 impl Sift {
-    pub(super) fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette_open {
             self.close_command_palette(window, cx);
             return;
@@ -83,7 +87,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.command_palette_open {
             return;
         }
@@ -98,7 +102,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn command_palette(
+    pub(crate) fn command_palette(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -177,7 +181,7 @@ impl Sift {
                 }
             }
 
-            for tab in super::sidebar::custom_tabs(project, local, prs) {
+            for tab in crate::sidebar::custom_tabs(project, local, prs) {
                 let active = self.workspace.active_tab_id.as_ref() == Some(&tab.id);
                 let icon = if tab.kind == TabKind::Pr {
                     IconName::GitPullRequest

@@ -1,25 +1,25 @@
-use super::controls::*;
-use super::popover::*;
-use super::{ClosePopover, Sift, Submit, decode};
-use crate::{model::ReviewRequest, theme::*};
+use crate::{model::ReviewRequest, ui::theme::*};
+use crate::sift::{ClosePopover, Sift, Submit, decode};
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     FocusTrapElement, Icon, Sizable,
     input::{Input, InputState},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::*;
 use serde_json::json;
 
-pub(super) struct BranchPopover {
-    pub(super) form: Option<BranchForm>,
-    pub(super) closing: Option<BranchForm>,
-    pub(super) focus: FocusHandle,
-    pub(super) serial: u64,
+pub(crate) struct BranchPopover {
+    pub(crate) form: Option<BranchForm>,
+    pub(crate) closing: Option<BranchForm>,
+    pub(crate) focus: FocusHandle,
+    pub(crate) serial: u64,
 }
 
 impl BranchPopover {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             form: None,
             closing: None,
@@ -28,23 +28,23 @@ impl BranchPopover {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.form.is_some()
     }
 }
 
 #[derive(Clone)]
-pub(super) struct BranchForm {
-    pub(super) request: ReviewRequest,
-    pub(super) base_input: Entity<InputState>,
-    pub(super) head_input: Entity<InputState>,
-    pub(super) serial: u64,
-    pub(super) anchor: Option<SharedString>,
-    pub(super) ready: bool,
+pub(crate) struct BranchForm {
+    pub(crate) request: ReviewRequest,
+    pub(crate) base_input: Entity<InputState>,
+    pub(crate) head_input: Entity<InputState>,
+    pub(crate) serial: u64,
+    pub(crate) anchor: Option<SharedString>,
+    pub(crate) ready: bool,
 }
 
 impl BranchForm {
-    pub(super) fn manual_request(&self, cx: &App) -> ReviewRequest {
+    pub(crate) fn manual_request(&self, cx: &App) -> ReviewRequest {
         let base = self.base_input.read(cx).value().trim().to_string();
         let head = self.head_input.read(cx).value().trim().to_string();
 
@@ -59,7 +59,7 @@ impl BranchForm {
 }
 
 impl Sift {
-    pub(super) fn close_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closing = self.branch_popover.is_open();
         if let Some(form) = self.branch_popover.form.take().filter(|form| form.ready) {
             self.branch_popover.closing = Some(form);
@@ -75,7 +75,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn open_branch_popover(
+    pub(crate) fn open_branch_popover(
         &mut self,
         repo: String,
         window: &mut Window,
@@ -116,7 +116,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.submitting {
             return;
         }
@@ -210,7 +210,7 @@ impl Sift {
             .into_any_element()
     }
 
-    pub(super) fn branch_popover_content(
+    pub(crate) fn branch_popover_content(
         &self,
         form: &BranchForm,
         interactive: bool,

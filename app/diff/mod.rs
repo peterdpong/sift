@@ -23,7 +23,7 @@ pub use state::{DiffEvent, DiffState};
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
-use crate::theme::{CONTROL_RADIUS, UI_SPACING, palette};
+use crate::ui::theme::{CONTROL_RADIUS, UI_SPACING, palette};
 
 use gpui::{
     AnyElement, App, Axis, ClickEvent, ClipboardItem, Context, ElementId, Entity, Focusable as _,

@@ -1,15 +1,16 @@
-use super::controls::*;
-use super::popover::*;
-use super::pr_actions::{pr_draft_toggle, pr_status_style};
-use super::tooltip::TooltipExt as _;
-use super::{ClosePopover, OpenProject, Sift, decode};
 use crate::git_format::{checkout_label, format_relative_time, short_ref, short_sha};
 use crate::model::{
     LocalBranchItem, LocalQueue, PullRequest, PullRequestQueue, PullRequestQueueItem,
     PullRequestQueueRole, PullRequestStatus, ReviewRequest, WorkingTreeQueueItem,
 };
-use crate::theme::*;
+use crate::pr_actions::{pr_draft_toggle, pr_status_style};
+use crate::sift::{ClosePopover, OpenProject, Sift, decode};
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use crate::ui::theme::*;
+use crate::ui::tooltip::TooltipExt as _;
 use crate::workspace_state::{Project, ReviewTab, TabKind, extract_pr_number};
+use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Button as BaseButton, Popover, motion};
 use gpui_kit::component::{
@@ -18,7 +19,6 @@ use gpui_kit::component::{
     text::{TextView, TextViewStyle},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::*;
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::Cell;
@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(super) const SIDEBAR_WIDTH: f32 = 252.;
+pub(crate) const SIDEBAR_WIDTH: f32 = 252.;
 const QUEUE_ROW_STRIDE: f32 = LIST_ROW_HEIGHT + 2.;
 const HOVER_CARD_WIDTH: f32 = 340.;
 const ROW_MENU_WIDTH: f32 = 210.;
@@ -70,7 +70,7 @@ struct DeleteBranchResult {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum RowMenuTarget {
+pub(crate) enum RowMenuTarget {
     WorkingTree {
         repo: String,
         branch: String,
@@ -108,38 +108,38 @@ enum RowMenuConfirm {
 }
 
 #[derive(Clone)]
-pub(super) struct RowActionMenu {
-    pub(super) target: RowMenuTarget,
+pub(crate) struct RowActionMenu {
+    pub(crate) target: RowMenuTarget,
     position: Point<Pixels>,
     confirm: Option<RowMenuConfirm>,
     busy: bool,
 }
 
-pub(super) struct ReviewQueueState {
-    pub(super) local: HashMap<String, LocalQueue>,
-    pub(super) local_loading: HashSet<String>,
-    pub(super) local_epoch: HashMap<String, u64>,
-    pub(super) pull_requests: HashMap<String, PullRequestQueue>,
-    pub(super) pull_requests_loading: HashSet<String>,
-    pub(super) pull_requests_epoch: HashMap<String, u64>,
-    pub(super) importing_pr: Option<(String, usize)>,
-    pub(super) prs_collapsed: bool,
-    pub(super) branches_collapsed: bool,
-    pub(super) custom_collapsed: bool,
-    pub(super) filter_input: Entity<InputState>,
-    pub(super) scroll: UniformListScrollHandle,
-    pub(super) repo_switcher_open: bool,
-    pub(super) repo_switcher_focus: FocusHandle,
-    pub(super) row_menu: Option<RowActionMenu>,
-    pub(super) row_menu_closing: Option<RowActionMenu>,
-    pub(super) row_menu_focus: FocusHandle,
+pub(crate) struct ReviewQueueState {
+    pub(crate) local: HashMap<String, LocalQueue>,
+    pub(crate) local_loading: HashSet<String>,
+    pub(crate) local_epoch: HashMap<String, u64>,
+    pub(crate) pull_requests: HashMap<String, PullRequestQueue>,
+    pub(crate) pull_requests_loading: HashSet<String>,
+    pub(crate) pull_requests_epoch: HashMap<String, u64>,
+    pub(crate) importing_pr: Option<(String, usize)>,
+    pub(crate) prs_collapsed: bool,
+    pub(crate) branches_collapsed: bool,
+    pub(crate) custom_collapsed: bool,
+    pub(crate) filter_input: Entity<InputState>,
+    pub(crate) scroll: UniformListScrollHandle,
+    pub(crate) repo_switcher_open: bool,
+    pub(crate) repo_switcher_focus: FocusHandle,
+    pub(crate) row_menu: Option<RowActionMenu>,
+    pub(crate) row_menu_closing: Option<RowActionMenu>,
+    pub(crate) row_menu_focus: FocusHandle,
     hover_card: SharedHoverCard,
     #[cfg(test)]
-    pub(super) rows_rendered: std::cell::RefCell<usize>,
+    pub(crate) rows_rendered: std::cell::RefCell<usize>,
 }
 
 impl ReviewQueueState {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Sift>) -> (Self, Subscription) {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Sift>) -> (Self, Subscription) {
         let filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let subscription = cx.subscribe_in(&filter_input, window, |this, _, event, window, cx| {
@@ -180,7 +180,7 @@ impl ReviewQueueState {
         (state, subscription)
     }
 
-    pub(super) fn filter_query(&self, cx: &App) -> String {
+    pub(crate) fn filter_query(&self, cx: &App) -> String {
         self.filter_input.read(cx).value().trim().to_string()
     }
 
@@ -231,7 +231,7 @@ enum QueueEntry {
     CustomTab(ReviewTab),
 }
 
-pub(super) fn matches_filter(query: &str, fields: &[&str]) -> bool {
+pub(crate) fn matches_filter(query: &str, fields: &[&str]) -> bool {
     let query = query.trim();
     if query.is_empty() {
         return true;
@@ -244,7 +244,7 @@ pub(super) fn matches_filter(query: &str, fields: &[&str]) -> bool {
     })
 }
 
-pub(super) fn visible_local_branches(queue: &LocalQueue) -> Vec<&LocalBranchItem> {
+pub(crate) fn visible_local_branches(queue: &LocalQueue) -> Vec<&LocalBranchItem> {
     queue
         .branches
         .iter()
@@ -252,7 +252,7 @@ pub(super) fn visible_local_branches(queue: &LocalQueue) -> Vec<&LocalBranchItem
         .collect()
 }
 
-pub(super) fn custom_tabs<'a>(
+pub(crate) fn custom_tabs<'a>(
     project: &'a Project,
     local: Option<&LocalQueue>,
     prs: Option<&PullRequestQueue>,
@@ -758,7 +758,7 @@ fn local_branch_hover_card(
 }
 
 impl Sift {
-    pub(super) fn ensure_queue_loaded(
+    pub(crate) fn ensure_queue_loaded(
         &mut self,
         repo: &str,
         window: &Window,
@@ -777,7 +777,7 @@ impl Sift {
         }
     }
 
-    pub(super) fn refresh_queue(
+    pub(crate) fn refresh_queue(
         &mut self,
         repo: &str,
         include_pull_requests: bool,
@@ -793,7 +793,7 @@ impl Sift {
         }
     }
 
-    pub(super) fn load_local_queue(
+    pub(crate) fn load_local_queue(
         &mut self,
         repo: String,
         window: &Window,
@@ -828,7 +828,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn load_pull_request_queue(
+    pub(crate) fn load_pull_request_queue(
         &mut self,
         repo: String,
         window: &Window,
@@ -880,7 +880,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn forget_repo_queue(&mut self, repo: &str) {
+    pub(crate) fn forget_repo_queue(&mut self, repo: &str) {
         self.queue.local.remove(repo);
         self.queue.local_loading.remove(repo);
         self.queue.local_epoch.remove(repo);
@@ -897,7 +897,7 @@ impl Sift {
         }
     }
 
-    pub(super) fn close_repo_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_repo_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.queue.has_repo_row_menu() {
             self.close_row_menu(window, cx);
         }
@@ -925,7 +925,7 @@ impl Sift {
             || self.settings_open
     }
 
-    pub(super) fn dismiss_queue_hover_card(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_queue_hover_card(&mut self, cx: &mut Context<Self>) {
         let card = &mut self.queue.hover_card;
         let was_active = card.open || card.pending_task.is_some() || card.hovered_row.is_some();
         card.open = false;
@@ -1021,7 +1021,7 @@ impl Sift {
         }));
     }
 
-    pub(super) fn queue_hover_card(
+    pub(crate) fn queue_hover_card(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1078,7 +1078,7 @@ impl Sift {
         )
     }
 
-    pub(super) fn open_row_menu(
+    pub(crate) fn open_row_menu(
         &mut self,
         target: RowMenuTarget,
         position: Point<Pixels>,
@@ -1100,7 +1100,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn toggle_row_menu(
+    pub(crate) fn toggle_row_menu(
         &mut self,
         target: RowMenuTarget,
         position: Point<Pixels>,
@@ -1114,7 +1114,7 @@ impl Sift {
         }
     }
 
-    pub(super) fn close_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.queue.row_menu.take() else {
             return;
         };
@@ -1291,7 +1291,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn row_action_menu(
+    pub(crate) fn row_action_menu(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1684,7 +1684,7 @@ impl Sift {
             .unwrap_or_else(|| (ReviewRequest::working_tree(repo.to_owned()), None))
     }
 
-    pub(super) fn switch_repo(
+    pub(crate) fn switch_repo(
         &mut self,
         repo: String,
         window: &mut Window,
@@ -1701,7 +1701,7 @@ impl Sift {
         self.load_review(request, file, window, cx);
     }
 
-    pub(super) fn open_queued_pr(
+    pub(crate) fn open_queued_pr(
         &mut self,
         repo: String,
         pr: PullRequestQueueItem,
@@ -1745,7 +1745,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn open_queued_branch(
+    pub(crate) fn open_queued_branch(
         &mut self,
         repo: String,
         branch_ref: String,
@@ -2721,7 +2721,7 @@ impl Sift {
             .into_any_element()
     }
 
-    pub(super) fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette();
         let active_project = self.workspace.active_project().cloned();
 

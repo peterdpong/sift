@@ -1,17 +1,30 @@
 extern crate gpui_kit as gpui;
 mod diff;
-rust_i18n::i18n!("native/diff/locales", fallback = "en");
-mod app;
+rust_i18n::i18n!("app/diff/locales", fallback = "en");
 mod backend;
+mod branches;
 mod client_state;
+mod command_palette;
+mod commits;
+mod continuous;
+mod diff_view;
+mod file_list;
+mod file_tree;
 mod git_format;
+mod header;
 mod model;
+mod pr_actions;
 mod settings;
-mod theme;
+mod settings_modal;
+mod sidebar;
+mod sift;
+mod ui;
+mod view;
+mod working_tree;
 mod workspace_state;
-use app::*;
 use gpui_kit::*;
 use model::{CommitRange, ReviewRequest};
+use sift::*;
 
 fn initial_review() -> anyhow::Result<Option<ReviewRequest>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -78,8 +91,8 @@ fn main() -> anyhow::Result<()> {
         .run(move |cx| {
             gpui_kit::init(cx);
             diff::init(cx);
-            crate::theme::init(cx);
-            app::init(cx);
+            crate::ui::theme::init(cx);
+            sift::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             if let Ok(service) = &backend {
                 let service = service.clone();

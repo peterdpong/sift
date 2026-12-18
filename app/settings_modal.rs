@@ -1,13 +1,15 @@
-use super::controls::*;
-use super::popover::*;
-use super::*;
 use crate::settings::{DiffLayout, Settings, ThemePreference};
-use crate::theme::*;
+use crate::sift::*;
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use crate::ui::theme::*;
 use gpui_kit::{
     assets::IconName,
     base::{Button as BaseButton, Dialog},
     component::switch::Switch,
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
 use std::rc::Rc;
 
 const SETTINGS_WIDTH: f32 = 560.;
@@ -21,20 +23,20 @@ const THEME_PREVIEW_HEIGHT: f32 = 68.;
 const SETTINGS_BODY_MIN_HEIGHT: f32 = 150.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SettingsSection {
+pub(crate) enum SettingsSection {
     #[default]
     General,
     Appearance,
 }
 
 impl Sift {
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = true;
         self.settings_focus.focus(window, cx);
         cx.notify();
     }
 
-    pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings_open {
             return;
         }
@@ -60,14 +62,14 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn apply_theme(&self, window: &Window, cx: &mut App) {
+    pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let system_is_light = matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
         let light = self.settings.theme.is_light(system_is_light);
         if light != (*palette() == LIGHT) {
-            crate::theme::apply(light, cx);
+            crate::ui::theme::apply(light, cx);
         }
     }
 
@@ -76,7 +78,7 @@ impl Sift {
         cx.notify();
     }
 
-    pub(super) fn settings_button(&self, cx: &mut Context<Self>) -> BaseButton {
+    pub(crate) fn settings_button(&self, cx: &mut Context<Self>) -> BaseButton {
         shortcut_icon_pill_button(
             "open-settings",
             "Settings",
@@ -87,7 +89,7 @@ impl Sift {
         .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
     }
 
-    pub(super) fn settings_modal(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn settings_modal(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let motion = PopoverMotion::new("settings-motion", self.settings_open, window, cx);
         if !motion.visible() {
             return div().into_any_element();

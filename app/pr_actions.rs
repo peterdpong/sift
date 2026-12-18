@@ -1,20 +1,23 @@
-use super::controls::*;
-use super::popover::*;
-use super::*;
 use crate::model::{PullRequest, PullRequestStatus};
-use crate::theme::*;
+use crate::sift::*;
+use crate::ui::controls::*;
+use crate::ui::popover::*;
+use crate::ui::theme::*;
 use gpui_kit::{
     assets::IconName,
     base::Popover,
     component::Icon,
 };
+use gpui_kit::*;
+use gpui_kit::prelude::*;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 const PR_MENU_WIDTH: f32 = 220.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum MergeMethod {
+pub(crate) enum MergeMethod {
     Squash,
     Merge,
     Rebase,
@@ -47,15 +50,15 @@ impl MergeMethod {
 }
 
 #[derive(Default)]
-pub(super) struct PrActions {
-    pub(super) open: bool,
-    pub(super) url: String,
-    pub(super) methods: Option<Result<Vec<MergeMethod>, String>>,
-    pub(super) confirm: Option<MergeMethod>,
+pub(crate) struct PrActions {
+    pub(crate) open: bool,
+    pub(crate) url: String,
+    pub(crate) methods: Option<Result<Vec<MergeMethod>, String>>,
+    pub(crate) confirm: Option<MergeMethod>,
     busy: bool,
 }
 
-pub(super) fn pr_status_style(status: PullRequestStatus) -> (&'static str, IconName, u32) {
+pub(crate) fn pr_status_style(status: PullRequestStatus) -> (&'static str, IconName, u32) {
     let p = palette();
     match status {
         PullRequestStatus::Open => ("Open", IconName::GitPullRequest, p.success),
@@ -65,7 +68,7 @@ pub(super) fn pr_status_style(status: PullRequestStatus) -> (&'static str, IconN
     }
 }
 
-pub(super) fn pr_draft_toggle(is_draft: bool) -> (&'static str, IconName, &'static str) {
+pub(crate) fn pr_draft_toggle(is_draft: bool) -> (&'static str, IconName, &'static str) {
     if is_draft {
         ("Ready for review", IconName::GitPullRequest, "ready")
     } else {
@@ -74,7 +77,7 @@ pub(super) fn pr_draft_toggle(is_draft: bool) -> (&'static str, IconName, &'stat
 }
 
 impl Sift {
-    pub(super) fn apply_updated_pull_request(
+    pub(crate) fn apply_updated_pull_request(
         &mut self,
         repo: &str,
         key: Option<&str>,
@@ -180,7 +183,7 @@ impl Sift {
         );
     }
 
-    pub(super) fn pr_status_pill(
+    pub(crate) fn pr_status_pill(
         &self,
         pr: &PullRequest,
         window: &mut Window,

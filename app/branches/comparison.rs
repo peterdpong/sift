@@ -1,10 +1,10 @@
-use super::*;
-use super::controls::*;
-use crate::theme::*;
+use crate::ui::controls::*;
+use crate::ui::theme::*;
 use gpui_kit::{
     assets::IconName,
     component::{ActiveTheme as _, Icon},
 };
+use gpui_kit::*;
 
 fn branch_pill() -> Div {
     row()
@@ -28,7 +28,7 @@ fn branch_name(name: String, cx: &App) -> Div {
         .child(name)
 }
 
-pub(super) fn branch_comparison(base: String, head: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn branch_comparison(base: String, head: String, cx: &App) -> Stateful<Div> {
     row()
         .id("branch-comparison")
         .min_w_0()
