@@ -56,7 +56,7 @@ impl Sift {
             .trigger(
                 icon_pill_button(
                     SharedString::from(id.clone()),
-                    format!("Open branch or PR in {project_name}"),
+                    format!("Open diff in {project_name}"),
                     IconName::Plus,
                 )
                 .selected(requested)
