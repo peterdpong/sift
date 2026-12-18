@@ -72,3 +72,53 @@ export type PullRequest = {
   comparisonBaseRefName?: string;
   updatedAt: string;
 };
+
+export type WorkingTreeQueueItem = Omit<Checkout, 'repo'> & {
+  changedFiles: number;
+  stagedFiles: number;
+  unstagedFiles: number;
+  untrackedFiles: number;
+  dirty: boolean;
+};
+
+export type LocalBranchItem = {
+  name: string;
+  ref: string;
+  sha: string;
+  current: boolean;
+  isDefault: boolean;
+  /** Stack parent branch name when this branch is stacked above the default base. */
+  base?: string;
+  ahead: number;
+  behind: number;
+  subject: string;
+  author: string;
+  updatedAt: string;
+  upstream?: string;
+};
+
+export type LocalQueue = {
+  repo: string;
+  defaultBase: string;
+  workingTree: WorkingTreeQueueItem;
+  branches: LocalBranchItem[];
+};
+
+export type PullRequestQueueRole = 'authored' | 'reviewRequested' | 'both';
+
+export type PullRequestQueueItem = Omit<
+  PullRequest,
+  'comparisonBaseRefName'
+> & {
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  reviewDecision?: string;
+  role: PullRequestQueueRole;
+};
+
+export type PullRequestQueue = {
+  repo: string;
+  items: PullRequestQueueItem[];
+  unavailableReason?: string;
+};

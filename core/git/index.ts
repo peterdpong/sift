@@ -13,6 +13,12 @@ export type {
   CommitPage,
   CommitDetails,
   PullRequest,
+  WorkingTreeQueueItem,
+  LocalBranchItem,
+  LocalQueue,
+  PullRequestQueueRole,
+  PullRequestQueueItem,
+  PullRequestQueue,
 } from './types';
 export {
   runCommandText,
@@ -29,12 +35,17 @@ export {
   checkouts,
   CommitIdLabel,
   defaultBase,
+  deleteBranch,
+  type DeleteBranchResult,
   isCommitId,
   listBranches,
+  listRemotes,
   readCheckout,
+  remoteOf,
   resolveRef,
   resolveReviewRef,
   rootOf,
+  shortBranchName,
 } from './refs';
 export {
   REVIEW_MODES,
@@ -50,8 +61,13 @@ export { listCommits } from './commits';
 export {
   fetchRepo,
   importPR,
-  refreshPR,
+  isGhPullRequest,
   lookupPullRequest,
+  normalizePullRequest,
+  PULL_REQUEST_FIELDS,
+  refreshPR,
+  type GhPullRequest,
+  type GhPullRequestAuthor,
 } from './pull-requests';
 export {
   MERGE_METHODS,
@@ -61,3 +77,13 @@ export {
   type MergeMethod,
   type PullRequestAction,
 } from './pull-request-actions';
+export { listLocalQueue, listPullRequestQueue } from './queue';
+export {
+  parsePorcelainStatus,
+  readPorcelainStatus,
+  readWorkingTreeStatus,
+  workingTrees,
+  type TrackedStatusEntry,
+  type WorkingTreeState,
+  type WorkingTreeStatus,
+} from './worktree';

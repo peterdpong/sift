@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { runGitText } from './command';
+import { CommandError, runGitText } from './command';
 import type { Checkout } from './types';
 import { hash } from './util';
 
@@ -146,7 +146,7 @@ export async function checkouts(repos: string[]): Promise<(Checkout | null)[]> {
   );
 }
 
-async function listRemotes(repo: string) {
+export async function listRemotes(repo: string) {
   return (await runGitText(repo, ['remote']))
     .trim()
     .split('\n')
@@ -154,10 +154,34 @@ async function listRemotes(repo: string) {
 }
 
 /** The remote whose name prefixes `shortRef` (e.g. origin in origin/main) */
-function remoteOf(remotes: string[], shortRef: string) {
+export function remoteOf(remotes: string[], shortRef: string) {
   return [...remotes]
     .sort((a, b) => b.length - a.length)
     .find((name) => shortRef.startsWith(`${name}/`));
+}
+
+/**
+ * Extract the short branch name from a local or remote-tracking ref
+ * (e.g. `refs/heads/main`, `refs/remotes/origin/main`, `origin/main`, or `main`).
+ * Returns `null` for non-branch refs such as `HEAD`, `HEAD~1`, tags, or unknown `refs/...` paths.
+ */
+export function shortBranchName(ref: string, remotes: string[]): string | null {
+  if (!ref || ref === 'HEAD' || ref.startsWith('HEAD~')) {
+    return null;
+  }
+  if (ref.startsWith('refs/heads/')) {
+    return ref.slice('refs/heads/'.length);
+  }
+  if (ref.startsWith('refs/remotes/')) {
+    const remoteRef = ref.slice('refs/remotes/'.length);
+    const remote = remoteOf(remotes, remoteRef);
+    return remote ? remoteRef.slice(remote.length + 1) : null;
+  }
+  if (ref.startsWith('refs/')) {
+    return null;
+  }
+  const remote = remoteOf(remotes, ref);
+  return remote ? ref.slice(remote.length + 1) : ref;
 }
 
 /** Where branches fetched from a URL that is not a configured remote are kept. */
@@ -320,22 +344,21 @@ export async function refreshRemoteRef(
 export type BaseCandidate = { ref: string; sha: string; name: string };
 
 /**
- * Local and remote-tracking branch tips in head's history, minus head's own
- * branch and any names in `exclude`.
+ * Local and remote-tracking branch tips, optionally limited to refs merged
+ * into `mergedInto`, excluding symbolic aliases such as `origin/HEAD`.
  */
-export async function branchTips(
+export async function listBranchTips(
   repo: string,
-  head: string,
-  exclude: string[] = [],
+  mergedInto?: string,
 ): Promise<BaseCandidate[]> {
   const refs = await runGitText(repo, [
     'for-each-ref',
-    `--merged=${head}`, // Only refs whose tips are in head's history.
+    ...(mergedInto ? [`--merged=${mergedInto}`] : []),
     '--format=%(refname)%09%(objectname)%09%(symref)', // Ref, tip commit, and symbolic target (set for aliases such as origin/HEAD), tab-separated.
     'refs/heads', // Local branches.
     'refs/remotes', // Locally cached remote branches; no network request is made.
   ]);
-  const tips = refs
+  return refs
     .trim()
     .split('\n')
     .filter(Boolean)
@@ -346,13 +369,34 @@ export async function branchTips(
       sha,
       name: ref.replace(/^refs\/(heads\/|remotes\/[^/]+\/)/, ''),
     }));
-  // The remote tip of this same branch is not a stack parent when local
-  // commits have not been pushed yet.
+}
+
+/**
+ * Filter out a branch's own local/remote aliases from candidate stack parents
+ * so an unpushed branch does not treat its own remote tip as a parent.
+ */
+export function excludeOwnBranchTips(
+  tips: BaseCandidate[],
+  head: string,
+  exclude: string[] = [],
+): BaseCandidate[] {
   const ownNames = new Set([
     ...exclude,
     ...tips.filter((tip) => tip.sha === head).map((tip) => tip.name),
   ]);
   return tips.filter((tip) => !ownNames.has(tip.name));
+}
+
+/**
+ * Local and remote-tracking branch tips in head's history, minus head's own
+ * branch and any names in `exclude`.
+ */
+export async function branchTips(
+  repo: string,
+  head: string,
+  exclude: string[] = [],
+): Promise<BaseCandidate[]> {
+  return excludeOwnBranchTips(await listBranchTips(repo, head), head, exclude);
 }
 
 /**
@@ -414,3 +458,55 @@ export function prRemoteOf(head: string) {
 
 /** The automatically chosen base importPR stores beside an imported PR head. */
 export const prBaseOf = (head: string) => head.replace(/\/head$/, '/base');
+
+export type DeleteBranchResult = {
+  deleted: boolean;
+  unmerged?: boolean;
+};
+
+/**
+ * Delete a local branch. Refuses the currently checked-out branch and returns
+ * `{ deleted: false, unmerged: true }` when `force` is false and Git refuses
+ * because the branch is not fully merged.
+ */
+export async function deleteBranch(
+  repo: string,
+  branch: string,
+  force = false,
+): Promise<DeleteBranchResult> {
+  const root = await rootOf(repo);
+  const name = branch.trim().replace(/^refs\/heads\//, '');
+  if (!name || name.startsWith('-') || name.includes('\0')) {
+    throw new Error('Pass a valid local branch name.');
+  }
+  const { branch: current } = await readCheckout(root);
+  if (current === name) {
+    throw new Error(
+      `Cannot delete the currently checked-out branch "${name}".`,
+    );
+  }
+  try {
+    await runGitText(root, [
+      'show-ref',
+      '--verify',
+      '--quiet',
+      `refs/heads/${name}`,
+    ]);
+  } catch {
+    throw new Error(`Local branch "${name}" does not exist.`);
+  }
+
+  try {
+    await runGitText(root, ['branch', force ? '-D' : '-d', '--', name]);
+    return { deleted: true };
+  } catch (error) {
+    if (
+      !force &&
+      error instanceof CommandError &&
+      /not fully merged/i.test(error.message)
+    ) {
+      return { deleted: false, unmerged: true };
+    }
+    throw error;
+  }
+}

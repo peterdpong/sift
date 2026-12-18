@@ -96,12 +96,14 @@ export function runCommand(
 export async function runCommandText(
   executable: string,
   args: string[],
-  cwd?: string,
+  cwdOrOptions?: string | RunOptions,
   maxBuffer?: number,
 ) {
-  return (await runCommand(executable, args, { cwd, maxBuffer })).toString(
-    'utf8',
-  );
+  const options: RunOptions =
+    typeof cwdOrOptions === 'string' || cwdOrOptions === undefined
+      ? { cwd: cwdOrOptions, maxBuffer }
+      : cwdOrOptions;
+  return (await runCommand(executable, args, options)).toString('utf8');
 }
 
 export function runGit(

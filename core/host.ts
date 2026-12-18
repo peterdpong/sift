@@ -12,16 +12,23 @@ import {
   type PullRequestAction,
   listCommits,
   listBranches,
+  deleteBranch,
+  type DeleteBranchResult,
   checkouts,
+  listLocalQueue,
+  listPullRequestQueue,
+  workingTrees,
+  type WorkingTreeState,
 } from './git';
 import { readReviewState, updateReviewState } from './review-state';
 import { ReviewCache } from './review-cache';
-import { workingTrees, type WorkingTreeState } from './git/worktree';
 import type {
   Checkout,
   CommitPage,
   FilePatch,
+  LocalQueue,
   PullRequest,
+  PullRequestQueue,
   Review,
   ReviewPatch,
   ReviewRequest,
@@ -32,6 +39,8 @@ type HostParams = {
   init: void;
   checkouts: { repos: string[] };
   workingTrees: { repos: string[]; activeRepo?: string };
+  localQueue: { repo: string };
+  pullRequestQueue: { repo: string };
   workingReview: { repo: string; path?: string };
   branches: { repo: string; localOnly?: boolean };
   commits: { review: ReviewRequest; offset?: number };
@@ -56,12 +65,15 @@ type HostParams = {
   pr: { repo: string; value: string; base?: string };
   mergeMethods: { repo: string; url: string };
   pullRequestAction: { repo: string; url: string; action: PullRequestAction };
+  deleteBranch: { repo: string; branch: string; force?: boolean };
 };
 
 type HostResults = {
   init: { initial: ReviewRequest | undefined };
   checkouts: (Checkout | null)[];
   workingTrees: (WorkingTreeState | null)[];
+  localQueue: LocalQueue;
+  pullRequestQueue: PullRequestQueue;
   workingReview: {
     review: Review;
     snapshotId: string;
@@ -85,6 +97,7 @@ type HostResults = {
   pr: ReviewRequest;
   mergeMethods: MergeMethod[];
   pullRequestAction: PullRequest;
+  deleteBranch: DeleteBranchResult;
 };
 
 type HostMethod = keyof HostParams;
@@ -94,6 +107,8 @@ type HostCall =
   | [method: 'init'];
 
 const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
+  'localQueue',
+  'pullRequestQueue',
   'review',
   'workingReview',
   'pullRequest',
@@ -106,6 +121,7 @@ const REPO_METHODS: ReadonlySet<string> = new Set<HostMethod>([
   'pr',
   'mergeMethods',
   'pullRequestAction',
+  'deleteBranch',
 ]);
 
 function repoOf(params: unknown): unknown {
@@ -150,6 +166,12 @@ export class HostService {
         break;
       case 'workingTrees':
         result = await workingTrees(p.repos, p.activeRepo);
+        break;
+      case 'localQueue':
+        result = await listLocalQueue(p.repo);
+        break;
+      case 'pullRequestQueue':
+        result = await listPullRequestQueue(p.repo);
         break;
       case 'workingReview': {
         const review = await inspect({
@@ -269,6 +291,9 @@ export class HostService {
         break;
       case 'pullRequestAction':
         result = await runPullRequestAction(p.repo, p.url, p.action);
+        break;
+      case 'deleteBranch':
+        result = await deleteBranch(p.repo, p.branch, p.force === true);
         break;
       default:
         throw new Error('Unknown action.');
