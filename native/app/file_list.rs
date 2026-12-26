@@ -30,6 +30,7 @@ pub(super) struct FileList {
     scroll: UniformListScrollHandle,
     selected: Option<String>,
     viewed: HashMap<String, String>,
+    thread_counts: HashMap<String, usize>,
     loading: bool,
     _filter_subscription: Subscription,
     #[cfg(test)]
@@ -63,6 +64,7 @@ impl FileList {
             scroll: UniformListScrollHandle::default(),
             selected: None,
             viewed: HashMap::new(),
+            thread_counts: HashMap::new(),
             loading: false,
             _filter_subscription: subscription,
             #[cfg(test)]
@@ -110,6 +112,17 @@ impl FileList {
             self.selected = selected.map(str::to_owned);
             self.viewed.clone_from(viewed);
             self.loading = loading;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_thread_counts(
+        &mut self,
+        counts: HashMap<String, usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thread_counts != counts {
+            self.thread_counts = counts;
             cx.notify();
         }
     }
@@ -254,6 +267,19 @@ impl FileList {
                     &file.status,
                 ))
                 .child(label)
+                .when_some(self.thread_counts.get(&path).copied(), |item, count| {
+                    item.child(
+                        div()
+                            .flex_shrink_0()
+                            .debug_selector({
+                                let path = path.clone();
+                                move || format!("thread-count-{path}")
+                            })
+                            .text_size(px(11.))
+                            .text_color(rgb(palette().blue))
+                            .child(count.to_string()),
+                    )
+                })
                 .when(viewed, |item| {
                     item.child(
                         Icon::new(IconName::Check)

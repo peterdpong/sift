@@ -78,6 +78,9 @@ impl Render for Sift {
         self.file_list.update(cx, |list, cx| {
             list.sync_status(self.file.as_deref(), &viewed, self.loading, cx)
         });
+        let thread_counts = self.thread_counts();
+        self.file_list
+            .update(cx, |list, cx| list.set_thread_counts(thread_counts, cx));
 
         let files = self.review.iter().flat_map(|review| &review.files).map(|file| {
             let patch = self.patches.get(&file.path);
@@ -1543,6 +1546,37 @@ pub(super) mod tests {
         assert!(cx.debug_bounds("queue-branch-row-0").is_some());
         // Default branch with 0 commits ahead is hidden.
         assert!(cx.debug_bounds("queue-branch-row-1").is_none());
+
+        // An active run marks only the row for its review.
+        assert!(cx.debug_bounds("queue-row-running").is_none());
+        for (head, mode, row) in [
+            (None, "working", "queue-working-tree-row"),
+            (Some("refs/sift/org/sift/42/head"), "branch", "queue-pr-row-42"),
+            (Some("refs/heads/agent/queue"), "branch", "queue-branch-row-0"),
+        ] {
+            cx.update(|_, cx| {
+                view.update(cx, |app, cx| {
+                    let run = serde_json::from_value(serde_json::json!({
+                        "id": "run", "status": "running", "mode": "ask", "events": []
+                    }));
+                    app.agents.runs.insert("run".into(), run.unwrap());
+                    app.agents.requests.insert(
+                        "run".into(),
+                        crate::model::ReviewRequest {
+                            head: head.map(Into::into),
+                            mode: Some(mode.into()),
+                            ..crate::model::ReviewRequest::working_tree("/repo")
+                        },
+                    );
+                    cx.notify();
+                })
+            });
+            draw(cx);
+            let row = cx.debug_bounds(row).unwrap();
+            let spinner = cx.debug_bounds("queue-row-running").unwrap();
+            assert!(row.contains(&spinner.center()), "{row:?}, {spinner:?}");
+        }
+        cx.update(|_, cx| view.update(cx, |app, _| app.agents.runs.clear()));
 
         // Hovering a PR row opens its rich metadata hover card to the right of the sidebar.
         cx.simulate_mouse_move(pr42.center(), None, Default::default());
