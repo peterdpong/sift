@@ -4,7 +4,12 @@ use crate::theme::*;
 use controls::*;
 use gpui_kit::{
     assets::IconName,
-    component::{Sizable, Size, input::Textarea, spinner::Spinner},
+    component::{
+        Sizable, Size,
+        input::Textarea,
+        spinner::Spinner,
+        tab::{Tab, TabBar},
+    },
 };
 
 pub(super) const AGENT_PANEL_WIDTH: f32 = 320.;
@@ -78,12 +83,28 @@ impl Sift {
     fn composer_content(&self, composer: &Composer, cx: &mut Context<Self>) -> Div {
         let review_scope = composer.is_review();
         let busy = self.submitting || self.loading || self.patch_loading;
+        let kind = self.prompt_kind();
 
         column()
             .debug_selector(|| "agent-composer".into())
             .key_context("SiftComposer")
             .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                this.submit_prompt(PromptKind::Ask, window, cx)
+                this.submit_prompt(this.prompt_kind(), window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &PromptAsk, _, cx| this.set_prompt_kind(PromptKind::Ask, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PromptChange, _, cx| {
+                this.set_prompt_kind(PromptKind::Change, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TogglePromptMode, _, cx| {
+                this.set_prompt_kind(
+                    match this.prompt_kind() {
+                        PromptKind::Ask => PromptKind::Change,
+                        PromptKind::Change => PromptKind::Ask,
+                    },
+                    cx,
+                )
             }))
             .on_action(
                 cx.listener(|this, _: &ClosePopover, window, cx| this.close_composer(window, cx)),
@@ -124,25 +145,57 @@ impl Sift {
                 row()
                     .flex_wrap()
                     .gap(px(UI_SPACING))
-                    .child(self.provider_choice(cx))
-                    .child(div().flex_1())
-                    .when(!review_scope, |d| {
-                        d.child(
-                            pill_button("queue-change", "Queue change", None)
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.submit_prompt(PromptKind::Change, window, cx)
-                                })),
-                        )
+                    .when(!review_scope, |d| d.child(self.prompt_tabs(kind, cx)))
+                    .when(kind == PromptKind::Ask, |d| {
+                        d.child(self.provider_choice(cx))
                     })
+                    .child(div().flex_1())
                     .child(
-                        pill_button("ask-agent", if self.submitting { "Asking…" } else { "Ask" }, None)
-                            .disabled(busy || !self.agents.available())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit_prompt(PromptKind::Ask, window, cx)
-                            })),
+                        pill_button(
+                            "submit-prompt",
+                            match (kind, self.submitting) {
+                                (PromptKind::Ask, true) => "Asking…",
+                                (PromptKind::Ask, false) => "Ask",
+                                (PromptKind::Change, true) => "Queueing…",
+                                (PromptKind::Change, false) => "Queue change",
+                            },
+                            None,
+                        )
+                        .disabled(busy || (kind == PromptKind::Ask && !self.agents.available()))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.submit_prompt(kind, window, cx),
+                        )),
                     ),
             )
+    }
+
+    fn prompt_tabs(&self, kind: PromptKind, cx: &mut Context<Self>) -> TabBar {
+        TabBar::new("prompt-tabs")
+            .segmented()
+            .small()
+            .selected_index(usize::from(kind == PromptKind::Change))
+            .child(
+                Tab::new()
+                    .label("Ask")
+                    .aria_label("Ask, Command 1")
+                    .disabled(self.submitting),
+            )
+            .child(
+                Tab::new()
+                    .label("Change")
+                    .aria_label("Change, Command 2")
+                    .disabled(self.submitting),
+            )
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.set_prompt_kind(
+                    if *index == 0 {
+                        PromptKind::Ask
+                    } else {
+                        PromptKind::Change
+                    },
+                    cx,
+                )
+            }))
     }
 
     fn queued_changes(&self, cx: &mut Context<Self>) -> Option<Div> {
