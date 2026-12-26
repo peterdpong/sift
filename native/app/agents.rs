@@ -1420,6 +1420,51 @@ mod tests {
     }
 
     #[gpui::test]
+    fn antigravity_can_be_selected_as_the_active_provider(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt;
+
+        let (view, cx) = app(cx, |app| {
+            reviewing(app);
+            app.agents.panel_open = true;
+            app.agents.providers = vec![
+                Provider {
+                    id: "codex".into(),
+                    label: "Codex".into(),
+                    install_hint: String::new(),
+                    available: true,
+                },
+                Provider {
+                    id: "claude".into(),
+                    label: "Claude Code".into(),
+                    install_hint: String::new(),
+                    available: true,
+                },
+                Provider {
+                    id: "antigravity".into(),
+                    label: "Antigravity".into(),
+                    install_hint: String::new(),
+                    available: true,
+                },
+            ];
+            app.state.comments = vec![comment("queued", 2, 2, "queued", "current")];
+        });
+        cx.update(|window, cx| view.update(cx, |app, cx| app.ask_about_review(window, cx)));
+        draw(cx);
+
+        let choice = cx.update(|window, _| window.find_by_label("Antigravity").bounds());
+        cx.simulate_click(choice.center(), Default::default());
+        draw(cx);
+
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).agents.provider.clone()),
+            "antigravity"
+        );
+        let send =
+            cx.update(|window, _| window.find_by_label("Send change to Antigravity").bounds());
+        assert!(send.size.width > gpui_kit::px(0.));
+    }
+
+    #[gpui::test]
     fn prompt_tabs_switch_with_shortcuts_and_pick_the_submit(cx: &mut TestAppContext) {
         let (view, cx) = app(cx, reviewing);
         cx.update(|_, cx| crate::app::init(cx));
