@@ -372,11 +372,13 @@ fn row_more_button(
     menu_open: bool,
     target: RowMenuTarget,
     cx: &mut Context<Sift>,
-) -> Div {
+) -> Stateful<Div> {
     let id = id.into();
     let selector = id.clone();
+    let wrapper_id = SharedString::from(format!("{id}-wrap"));
     let p = palette();
     div()
+        .id(wrapper_id)
         .absolute()
         .right(px(2.))
         .top_0()
@@ -384,6 +386,11 @@ fn row_more_button(
         .flex()
         .items_center()
         .rounded(px(CONTROL_RADIUS))
+        // Stop left-button events from reaching the sibling queue row button behind this overlay
+        // without using `.occlude()`, which would break `queue_row`'s `group_hover` reveal.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .when(menu_open, |d| {
             d.bg(rgb(if active { p.selected } else { p.hover }))
         })

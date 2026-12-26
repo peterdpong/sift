@@ -1776,14 +1776,21 @@ mod tests {
         });
 
         draw(cx);
+        let initial_epoch = cx.update(|_, cx| view.read(cx).review_epoch);
         // Hovering a non-current local branch reveals its three-dot button;
-        // clicking it opens the menu and allows entering/cancelling delete confirmation.
+        // clicking it opens the menu without selecting the branch diff, and
+        // allows entering/cancelling delete confirmation.
         let deletable_row = cx.debug_bounds("queue-branch-row-0").unwrap();
         cx.simulate_mouse_move(deletable_row.center(), None, Default::default());
         draw(cx);
         let branch_more = cx.debug_bounds("queue-branch-actions-0").unwrap();
         cx.simulate_click(branch_more.center(), Default::default());
         draw(cx);
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            assert!(!app.loading, "clicking row actions must not load the branch diff");
+            assert_eq!(app.review_epoch, initial_epoch);
+        });
         let menu = cx.debug_bounds("row-action-menu").unwrap();
         let delete_btn = cx.debug_bounds("row-action-delete-branch").unwrap();
         assert_eq!(delete_btn.size.height, px(super::HEADER_PILL_HEIGHT));
@@ -1817,6 +1824,21 @@ mod tests {
         cx.simulate_click(disabled_delete.center(), Default::default());
         draw(cx);
         assert!(cx.debug_bounds("confirm-row-action").is_none());
+
+        // Clicking a PR row's three-dot button opens PR actions without importing the PR diff.
+        cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
+        draw(cx);
+        let pr_row = cx.debug_bounds("queue-pr-row-42").unwrap();
+        cx.simulate_mouse_move(pr_row.center(), None, Default::default());
+        draw(cx);
+        let pr_more = cx.debug_bounds("queue-pr-actions-42").unwrap();
+        cx.simulate_click(pr_more.center(), Default::default());
+        draw(cx);
+        assert!(
+            cx.update(|_, cx| view.read(cx).queue.importing_pr.is_none()),
+            "clicking PR row actions must not import the PR diff"
+        );
+        assert!(cx.debug_bounds("row-action-menu").is_some());
 
         // Right-clicking a PR row shows PR actions and copies the branch name.
         cx.simulate_click(gpui_kit::point(px(900.), px(500.)), Default::default());
