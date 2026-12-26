@@ -1,4 +1,5 @@
 use crate::git_format::{checkout_label, short_ref};
+use crate::diff::{DiffLineRange, DiffSide};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -194,6 +195,225 @@ impl Review {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct ReviewState {
     pub viewed: HashMap<String, String>,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+    #[serde(default)]
+    pub threads: Vec<ReviewThread>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionScope {
+    Review,
+    File,
+    Lines,
+}
+
+/// The host omits fields the scope doesn't use, and ignores them when sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Selection {
+    pub scope: SelectionScope,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub side: String,
+    #[serde(default)]
+    pub start: usize,
+    #[serde(default)]
+    pub end: usize,
+}
+
+impl Selection {
+    pub fn from_range(range: &DiffLineRange) -> Option<Self> {
+        if range.side() != range.end_side() {
+            return None;
+        }
+        Some(Self {
+            scope: SelectionScope::Lines,
+            path: range.path().to_string(),
+            side: match range.side() {
+                DiffSide::Original => "deletions",
+                DiffSide::Modified => "additions",
+            }
+            .into(),
+            start: range.start().min(range.end()),
+            end: range.start().max(range.end()),
+        })
+    }
+
+    pub fn file(path: impl Into<String>) -> Self {
+        Self {
+            scope: SelectionScope::File,
+            path: path.into(),
+            side: String::new(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    pub fn is_lines(&self) -> bool {
+        self.scope == SelectionScope::Lines
+    }
+
+    pub fn diff_side(&self) -> DiffSide {
+        if self.side == "deletions" {
+            DiffSide::Original
+        } else {
+            DiffSide::Modified
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self.scope {
+            SelectionScope::Review => "Entire review".into(),
+            SelectionScope::File => self.path.clone(),
+            SelectionScope::Lines => format!("{}:{}–{} · {}", self.path, self.start, self.end, self.side),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Comment {
+    pub selection: Selection,
+    pub id: String,
+    pub body: String,
+    pub status: String,
+    pub digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub install_hint: String,
+    pub available: bool,
+}
+
+impl Provider {
+    pub fn display_label(&self) -> &str {
+        if self.label.is_empty() {
+            Self::label(&self.id)
+        } else {
+            &self.label
+        }
+    }
+
+    pub fn label(id: &str) -> &str {
+        match id {
+            "codex" => "Codex",
+            "claude" => "Claude Code",
+            other => other,
+        }
+    }
+
+    pub fn format_list(providers: &[Self]) -> String {
+        let labels: Vec<&str> = providers.iter().map(Self::display_label).collect();
+        match labels.as_slice() {
+            [] => "an agent CLI".into(),
+            [only] => (*only).into(),
+            [first, second] => format!("{first} or {second}"),
+            [head @ .., last] => format!("{}, or {last}", head.join(", ")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AgentEvent {
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AgentApproval {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRun {
+    pub id: String,
+    pub status: String,
+    pub mode: String,
+    pub events: Vec<AgentEvent>,
+    #[serde(default)]
+    pub approvals: Vec<AgentApproval>,
+    /// The review this run belongs to. Set by the app, not the host.
+    #[serde(skip)]
+    pub scope_key: String,
+    #[serde(default)]
+    pub thread: Option<ReviewThread>,
+}
+
+impl AgentRun {
+    pub fn is_active(&self) -> bool {
+        self.status == "running"
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ThreadTarget {
+    pub selection: Selection,
+    #[serde(default)]
+    pub digest: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ReviewThreadKind {
+    Question {
+        #[serde(default)]
+        archived: bool,
+    },
+    Change {
+        /// The comments a change thread was asked to address.
+        changes: Vec<Comment>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewThread {
+    pub id: String,
+    pub body: String,
+    #[serde(default)]
+    pub target: Option<ThreadTarget>,
+    pub head_sha: String,
+    pub merge_base: String,
+    pub updated_at: String,
+    pub turns: Vec<ThreadTurn>,
+    #[serde(flatten)]
+    pub kind: ReviewThreadKind,
+}
+
+impl ReviewThread {
+    pub fn is_question(&self) -> bool {
+        matches!(self.kind, ReviewThreadKind::Question { .. })
+    }
+
+    pub fn is_archived(&self) -> bool {
+        matches!(self.kind, ReviewThreadKind::Question { archived: true })
+    }
+
+    pub fn changes(&self) -> &[Comment] {
+        match &self.kind {
+            ReviewThreadKind::Change { changes } => changes,
+            ReviewThreadKind::Question { .. } => &[],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ThreadTurn {
+    pub id: String,
+    pub question: String,
+    pub provider: String,
+    pub status: String,
+    pub events: Vec<AgentEvent>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -354,6 +574,104 @@ pub struct PullRequestQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_state_reads_comments_and_threads_from_the_host() {
+        let state: ReviewState = serde_json::from_value(serde_json::json!({
+            "viewed": { "a.rs": "digest" },
+            "comments": [{
+                "selection": {
+                    "scope": "lines", "path": "a.rs", "side": "deletions", "start": 2, "end": 4
+                },
+                "id": "c1", "body": "Rename this", "headSha": "h", "mergeBase": "m",
+                "digest": "digest", "createdAt": "now", "status": "queued"
+            }],
+            "threads": [{
+                "id": "t1", "kind": "question", "body": "Why?", "headSha": "h", "mergeBase": "m",
+                "createdAt": "now", "updatedAt": "now",
+                "target": {
+                    "selection": { "scope": "file", "path": "a.rs" },
+                    "digest": "digest"
+                },
+                "turns": [{
+                    "id": "r1", "question": "Why?", "provider": "codex", "startedAt": "now",
+                    "status": "completed", "events": [{ "kind": "message", "text": "Because" }]
+                }]
+            }]
+        }))
+        .unwrap();
+        let comment = &state.comments[0];
+        assert_eq!(comment.selection.diff_side(), DiffSide::Original);
+        assert_eq!(comment.selection.label(), "a.rs:2–4 · deletions");
+        assert!(comment.selection.is_lines());
+        assert_eq!(state.threads[0].turns[0].events[0].text, "Because");
+        assert!(state.threads[0].is_question());
+        assert!(!state.threads[0].is_archived());
+        assert_eq!(
+            state.threads[0]
+                .target
+                .as_ref()
+                .and_then(|t| t.digest.as_deref()),
+            Some("digest")
+        );
+
+        let viewer_only: ReviewState =
+            serde_json::from_value(serde_json::json!({ "viewed": {} })).unwrap();
+        assert!(viewer_only.comments.is_empty() && viewer_only.threads.is_empty());
+        assert!(!Selection::file("a.rs").is_lines());
+    }
+
+    #[test]
+    fn change_threads_read_comments_without_unused_selection_fields() {
+        let comment = |selection: serde_json::Value| {
+            serde_json::json!({
+                "selection": selection,
+                "id": "c", "body": "Fix", "headSha": "h", "mergeBase": "m",
+                "digest": "d", "createdAt": "now", "status": "queued"
+            })
+        };
+        let thread: ReviewThread = serde_json::from_value(serde_json::json!({
+            "id": "t", "kind": "change", "body": "Fix", "headSha": "h", "mergeBase": "m",
+            "createdAt": "now", "updatedAt": "now", "turns": [],
+            "changes": [
+                comment(serde_json::json!({ "scope": "review" })),
+                comment(serde_json::json!({ "scope": "file", "path": "a.rs" })),
+            ]
+        }))
+        .unwrap();
+        assert!(!thread.is_question());
+        assert!(!thread.is_archived());
+        let labels: Vec<_> = thread
+            .changes()
+            .iter()
+            .map(|change| change.selection.label())
+            .collect();
+        assert_eq!(labels, ["Entire review", "a.rs"]);
+
+        let unknown: Result<ReviewThread, _> = serde_json::from_value(serde_json::json!({
+            "id": "t", "kind": "bogus", "body": "Fix", "headSha": "h", "mergeBase": "m",
+            "createdAt": "now", "updatedAt": "now", "turns": []
+        }));
+        assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn provider_uses_host_labels_and_formats_dynamic_lists() {
+        let providers: Vec<Provider> = serde_json::from_value(serde_json::json!([
+            { "id": "codex", "label": "Codex", "available": true },
+            { "id": "claude", "label": "Claude Code", "available": true },
+            { "id": "custom", "label": "Custom Agent", "installHint": "Install Custom", "available": false }
+        ]))
+        .unwrap();
+        assert_eq!(providers[0].display_label(), "Codex");
+        assert_eq!(providers[2].display_label(), "Custom Agent");
+        assert_eq!(providers[2].install_hint, "Install Custom");
+        assert_eq!(
+            Provider::format_list(&providers),
+            "Codex, Claude Code, or Custom Agent"
+        );
+        assert_eq!(Provider::label("unknown"), "unknown");
+    }
 
     #[test]
     fn pull_request_status_follows_state_and_draft() {
