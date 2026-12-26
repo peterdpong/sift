@@ -8,6 +8,7 @@ use crate::model::{
     LocalBranchItem, LocalQueue, PullRequest, PullRequestQueue, PullRequestQueueItem,
     PullRequestQueueRole, PullRequestStatus, ReviewRequest, WorkingTreeQueueItem,
 };
+use crate::settings::PullRequestOrder;
 use crate::theme::*;
 use crate::workspace_state::{Project, ReviewTab, TabKind, extract_pr_number};
 use gpui_kit::assets::IconName;
@@ -242,6 +243,38 @@ pub(super) fn matches_filter(query: &str, fields: &[&str]) -> bool {
             .iter()
             .any(|field| field.to_ascii_lowercase().contains(&token))
     })
+}
+
+pub(super) fn sort_pull_requests(items: &mut [PullRequestQueueItem], order: PullRequestOrder) {
+    items.sort_by(|a, b| {
+        let group = match order {
+            PullRequestOrder::MineFirst => {
+                let rank = |role| match role {
+                    PullRequestQueueRole::Authored | PullRequestQueueRole::Both => 0,
+                    PullRequestQueueRole::ReviewRequested => 1,
+                };
+                rank(a.role).cmp(&rank(b.role))
+            }
+            PullRequestOrder::ReviewsFirst => {
+                let rank = |role| match role {
+                    PullRequestQueueRole::ReviewRequested | PullRequestQueueRole::Both => 0,
+                    PullRequestQueueRole::Authored => 1,
+                };
+                rank(a.role).cmp(&rank(b.role))
+            }
+            PullRequestOrder::Updated | PullRequestOrder::Number => std::cmp::Ordering::Equal,
+        };
+        let primary = match order {
+            PullRequestOrder::Number => b.number.cmp(&a.number),
+            PullRequestOrder::MineFirst
+            | PullRequestOrder::ReviewsFirst
+            | PullRequestOrder::Updated => b
+                .updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| b.number.cmp(&a.number)),
+        };
+        group.then(primary)
+    });
 }
 
 pub(super) fn visible_local_branches(queue: &LocalQueue) -> Vec<&LocalBranchItem> {
@@ -2132,7 +2165,7 @@ impl Sift {
         }
 
         // 2. Pull requests section (authored by me + review requested).
-        let pr_items: Vec<PullRequestQueueItem> = prs
+        let mut pr_items: Vec<PullRequestQueueItem> = prs
             .map(|queue| {
                 queue
                     .items
@@ -2161,6 +2194,7 @@ impl Sift {
                     .collect()
             })
             .unwrap_or_default();
+        sort_pull_requests(&mut pr_items, self.settings.pull_request_order);
         if !filtering || !pr_items.is_empty() {
             entries.push(QueueEntry::SectionHeader {
                 section: QueueSection::PullRequests,
@@ -2930,7 +2964,51 @@ impl Sift {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalBranchItem, LocalQueue, matches_filter, visible_local_branches};
+    use super::{
+        LocalBranchItem, LocalQueue, PullRequestOrder, PullRequestQueueItem, PullRequestQueueRole,
+        matches_filter, sort_pull_requests, visible_local_branches,
+    };
+
+    fn pr(number: usize, role: PullRequestQueueRole, updated_at: &str) -> PullRequestQueueItem {
+        PullRequestQueueItem {
+            number,
+            role,
+            updated_at: updated_at.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sort_pull_requests_respects_configured_order() {
+        let base = vec![
+            pr(10, PullRequestQueueRole::Authored, "2026-06-15T10:00:00Z"),
+            pr(
+                30,
+                PullRequestQueueRole::ReviewRequested,
+                "2026-06-15T12:00:00Z",
+            ),
+            pr(20, PullRequestQueueRole::Both, "2026-06-15T11:00:00Z"),
+            pr(
+                40,
+                PullRequestQueueRole::ReviewRequested,
+                "2026-06-15T09:00:00Z",
+            ),
+            pr(5, PullRequestQueueRole::Authored, "2026-06-15T10:00:00Z"),
+        ];
+        let numbers = |order| {
+            let mut items = base.clone();
+            sort_pull_requests(&mut items, order);
+            items.into_iter().map(|item| item.number).collect::<Vec<_>>()
+        };
+
+        assert_eq!(numbers(PullRequestOrder::MineFirst), vec![20, 10, 5, 30, 40]);
+        assert_eq!(
+            numbers(PullRequestOrder::ReviewsFirst),
+            vec![30, 20, 40, 10, 5]
+        );
+        assert_eq!(numbers(PullRequestOrder::Updated), vec![30, 20, 10, 5, 40]);
+        assert_eq!(numbers(PullRequestOrder::Number), vec![40, 30, 20, 10, 5]);
+    }
 
     #[test]
     fn filter_matches_multi_token_case_insensitively() {

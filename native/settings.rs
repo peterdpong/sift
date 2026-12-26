@@ -27,12 +27,23 @@ impl ThemePreference {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestOrder {
+    #[default]
+    MineFirst,
+    ReviewsFirst,
+    Updated,
+    Number,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub diff_layout: DiffLayout,
     pub wrap_lines: bool,
     pub theme: ThemePreference,
+    pub pull_request_order: PullRequestOrder,
 }
 
 #[cfg(test)]
@@ -48,8 +59,17 @@ mod tests {
                 diff_layout: DiffLayout::Unified,
                 wrap_lines: true,
                 theme: ThemePreference::Dark,
+                pull_request_order: PullRequestOrder::MineFirst,
             }
         );
+    }
+
+    #[test]
+    fn pull_request_order_round_trips_as_camel_case() {
+        let json = serde_json::to_string(&PullRequestOrder::ReviewsFirst).unwrap();
+        assert_eq!(json, r#""reviewsFirst""#);
+        let parsed: PullRequestOrder = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, PullRequestOrder::ReviewsFirst);
     }
 
     #[test]

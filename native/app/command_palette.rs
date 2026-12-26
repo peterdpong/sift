@@ -1,6 +1,6 @@
 use super::controls::*;
 use super::popover::{PopoverMotion, popover_surface};
-use super::sidebar::visible_local_branches;
+use super::sidebar::{sort_pull_requests, visible_local_branches};
 use super::*;
 use crate::model::{PullRequestQueueItem, PullRequestQueueRole};
 use crate::theme::*;
@@ -145,7 +145,9 @@ impl Sift {
             ));
 
             if let Some(pr_queue) = prs {
-                for pr in &pr_queue.items {
+                let mut sorted_prs = pr_queue.items.clone();
+                sort_pull_requests(&mut sorted_prs, self.settings.pull_request_order);
+                for pr in &sorted_prs {
                     let icon = if pr.is_draft {
                         IconName::GitPullRequestDraft
                     } else if pr.role == PullRequestQueueRole::ReviewRequested {
