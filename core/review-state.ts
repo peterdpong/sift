@@ -5,6 +5,7 @@ import type { Review } from './git';
 import { filePatch, reviewDigest, runGitText as git } from './git';
 import { readJson, serialize, writeJson } from './json-file';
 import type { Comment, ReviewState, Selection } from './review-types';
+import { MAX_COMMENT_LENGTH } from './agents/constants';
 import { parseSelection } from './selection';
 
 const VIEWED_VALIDATION_CONCURRENCY = 8;
@@ -135,8 +136,10 @@ export async function addComment(
   const target = parseSelection(selection);
 
   const text = body?.trim();
-  if (!text || text.length > 20_000) {
-    throw new Error('Write a comment between 1 and 20,000 characters.');
+  if (!text || text.length > MAX_COMMENT_LENGTH) {
+    throw new Error(
+      `Write a comment between 1 and ${MAX_COMMENT_LENGTH.toLocaleString('en-US')} characters.`,
+    );
   }
 
   const comment: Comment = {
