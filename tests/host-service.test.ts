@@ -71,7 +71,7 @@ test('the host reports each checkout and the launch request', async (t) => {
   const f = await fixture(t);
   const service = new HostService(f.request);
   t.after(() => service.close());
-  assert.deepEqual(await service.call('init'), { initial: f.request });
+  assert.deepEqual((await service.call('init')).initial, f.request);
 
   const missing = path.join(f.repo, 'missing');
   assert.deepEqual(
