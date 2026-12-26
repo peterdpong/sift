@@ -2036,12 +2036,21 @@ fn annotation_elements(
     let Some(render) = &code.annotation_content else {
         return Vec::new();
     };
+    let scroll = code.state.read(cx).horizontal_scroll().clone();
+    let width = scroll.bounds().size.width;
+    let offset = if code.soft_wrap { px(0.) } else { -scroll.offset().x };
     ixs.iter()
         .map(|ix| {
             let annotation = &code.annotations.items[*ix];
             div()
                 .id(annotation.id.clone())
-                .w_full()
+                .map(|d| {
+                    if width > px(0.) {
+                        d.w(width).relative().left(offset)
+                    } else {
+                        d.w_full()
+                    }
+                })
                 .px_3()
                 .py_3()
                 .border_t_1()

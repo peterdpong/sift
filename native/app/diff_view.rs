@@ -1,7 +1,10 @@
 use std::{collections::HashMap, rc::Rc};
 use super::{CloseFind, FindNext, FindPrevious, controls::*, popover::*};
 use crate::{
-    diff::{Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHunkSeparator, DiffMode, DiffState},
+    diff::{
+        Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHunkSeparator, DiffLineRange, DiffMode,
+        DiffState,
+    },
     theme::*,
 };
 use gpui_kit::assets::IconName;
@@ -22,6 +25,8 @@ pub(super) enum DiffViewEvent {
     ToggleViewed(String),
     LoadFile(String),
     VisibleFileChanged(String),
+    AddAnnotation(DiffLineRange),
+    AskAboutFile(String),
 }
 
 #[derive(Default, PartialEq)]
@@ -451,6 +456,18 @@ impl DiffView {
                             cx.emit(DiffViewEvent::LoadFile(load_path.clone()));
                         })))
             })
+            .child({
+                let path = path.clone();
+                icon_pill_button(
+                    SharedString::from(format!("ask-file-{path}")),
+                    "Ask agent about this file",
+                    gpui_kit::assets::IconName::Bot,
+                )
+                .disabled(status.is_none_or(|status| status.disabled))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(DiffViewEvent::AskAboutFile(path.clone()))
+                }))
+            })
             .child(
                 viewed_button(
                     viewed,
@@ -466,6 +483,7 @@ impl Render for DiffView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let find_bar = self.find_bar(window, cx);
         let state = self.state.clone();
+        let owner = cx.weak_entity();
         let header_owner = cx.weak_entity();
         let content = if self.status.loading && self.state.read(cx).files().is_empty() {
             empty_state(loading_spinner()).into_any_element()
@@ -490,6 +508,9 @@ impl Render for DiffView {
                 .on_add_annotation(move |range, _, cx| {
                     state.update(cx, |diff, cx| {
                         diff.set_selected_lines(Some(range.clone()), cx)
+                    });
+                    _ = owner.update(cx, |_, cx| {
+                        cx.emit(DiffViewEvent::AddAnnotation(range.clone()))
                     });
                 })
                 .into_any_element()

@@ -402,6 +402,22 @@ impl Sift {
                     .disabled(self.file.is_none()),
             )
             .item(
+                item("Ask agent about this review", IconName::Bot, Box::new(AskAgent))
+                    .disabled(!reviewing),
+            )
+            .item(
+                item(
+                    if self.agents.panel_open {
+                        "Hide agent panel"
+                    } else {
+                        "Show agent panel"
+                    },
+                    IconName::PanelRight,
+                    Box::new(ToggleAgentPanel),
+                )
+                .disabled(!reviewing),
+            )
+            .item(
                 item(
                     if split {
                         "Switch to unified diff"

@@ -18,6 +18,7 @@ impl Sift {
 
     fn can_refresh_working_tree(&self, cx: &App) -> bool {
         !self.diff.read(cx).is_selecting(cx)
+            && self.agents.composer.is_none()
             && !self.loading
             && !self.folder_picker_open
             && !self.patch_loading
