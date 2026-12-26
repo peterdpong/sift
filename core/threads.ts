@@ -8,10 +8,14 @@ import type {
   ReviewThread,
   ThreadTurn,
 } from './types';
+import {
+  MAX_CONTEXT_ANSWER_LENGTH,
+  MAX_CONTEXT_QUESTION_LENGTH,
+  MAX_CONTEXT_TURNS,
+} from './agents/constants';
 import { liveRuns, readReviewState, updateReviewState } from './review-state';
 import { describeSelection, parseSelection } from './selection';
 
-const MAX_CONTEXT_ANSWER_LENGTH = 8000;
 const FLUSH_INTERVAL_MS = 750;
 
 const active = new Map<string, { flush(): Promise<void> }>();
@@ -44,10 +48,10 @@ export async function threadContext(review: Review, id: string) {
   return (
     '\nPrevious messages in this discussion:\n' +
     thread.turns
-      .slice(-6)
+      .slice(-MAX_CONTEXT_TURNS)
       .map(
         (turn) =>
-          `Human: ${turn.question.slice(0, 4000)}\nAgent: ${
+          `Human: ${turn.question.slice(0, MAX_CONTEXT_QUESTION_LENGTH)}\nAgent: ${
             // Agents narrate first and conclude last, so keep the end.
             turn.events
               .filter((e) => e.kind === 'message')
