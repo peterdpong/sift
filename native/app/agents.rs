@@ -16,6 +16,8 @@ pub(super) struct Agents {
     pub(super) prompt: Entity<TextareaState>,
     pub(super) drafts: HashMap<String, String>,
     pub(super) prompt_kind: PromptKind,
+    pub(super) open_thread: Option<String>,
+    pub(super) reply: Entity<TextareaState>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +82,12 @@ impl Agents {
             }),
             drafts: HashMap::new(),
             prompt_kind: PromptKind::Ask,
+            open_thread: None,
+            reply: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(2)
+                    .placeholder("Ask a follow-up…")
+            }),
         }
     }
 
@@ -720,6 +728,166 @@ impl Sift {
         );
     }
 
+    pub(super) fn thread_is_current(&self, thread: &ReviewThread) -> bool {
+        self.review.as_ref().is_some_and(|review| {
+            thread.head_sha == review.head_sha && thread.merge_base == review.merge_base
+        })
+    }
+
+    fn save_reply_draft(&mut self, cx: &App) {
+        if let Some(id) = &self.agents.open_thread {
+            let key = format!("thread\0{id}");
+            let text = self.agents.reply.read(cx).value().to_string();
+            if text.trim().is_empty() {
+                self.agents.drafts.remove(&key);
+            } else {
+                self.agents.drafts.insert(key, text);
+            }
+        }
+    }
+
+    pub(super) fn toggle_thread(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_reply_draft(cx);
+        let open = self.agents.open_thread.as_ref() != Some(&id);
+        let draft = self
+            .agents
+            .drafts
+            .get(&format!("thread\0{id}"))
+            .cloned()
+            .unwrap_or_default();
+        self.agents.open_thread = open.then_some(id);
+        self.agents.reply.update(cx, |input, cx| {
+            input.set_value(if open { draft } else { String::new() }, window, cx)
+        });
+        cx.notify();
+    }
+
+    pub(super) fn jump_to_code(
+        &mut self,
+        selection: Selection,
+        digest: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match selection.scope {
+            SelectionScope::Review => return,
+            SelectionScope::File => return self.jump_file(selection.path, window, cx),
+            SelectionScope::Lines => {}
+        }
+        if self
+            .patches
+            .get(&selection.path)
+            .is_none_or(|patch| patch.digest != digest)
+        {
+            self.show_error(
+                "This conversation refers to an earlier version of the file.",
+                cx,
+            );
+            return;
+        }
+        self.jump_file(selection.path.clone(), window, cx);
+        let side = selection.diff_side();
+        self.diff_state(cx).update(cx, |diff, cx| {
+            diff.set_selected_lines(
+                Some(DiffLineRange::new(
+                    selection.path.clone(),
+                    side,
+                    selection.start,
+                    selection.end,
+                )),
+                cx,
+            );
+            diff.scroll_to_line(
+                DiffLinePosition::new(selection.path.clone(), side, selection.start),
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    pub(super) fn reply_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.clone() else {
+            return;
+        };
+        let Some(thread) = self
+            .state
+            .threads
+            .iter()
+            .find(|thread| self.agents.open_thread.as_ref() == Some(&thread.id))
+            .cloned()
+        else {
+            return;
+        };
+        let question = self.agents.reply.read(cx).value().trim().to_string();
+        if question.is_empty()
+            || self.loading
+            || self.patch_loading
+            || self.submitting
+            || thread.is_archived()
+            || !thread.is_question()
+            || !self.thread_is_current(&thread)
+        {
+            return;
+        }
+        let provider = thread
+            .turns
+            .last()
+            .map(|turn| turn.provider.clone())
+            .filter(|id| {
+                self.agents
+                    .providers
+                    .iter()
+                    .any(|provider| &provider.id == id && provider.available)
+            })
+            .unwrap_or_else(|| self.agents.provider.clone());
+        let params = json!({
+            "review": review.request,
+            "provider": provider,
+            "mode": "ask",
+            "question": question,
+            "threadId": thread.id,
+            "selection": thread.target.as_ref().map(|t| &t.selection),
+            "selectionDigest": thread.target.as_ref().and_then(|t| t.digest.as_deref()),
+        });
+        self.submitting = true;
+        self.agents
+            .reply
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.agents.drafts.remove(&format!("thread\0{}", thread.id));
+        self.rpc(
+            "run",
+            params,
+            window,
+            cx,
+            move |this, result, window, cx| {
+                this.submitting = false;
+                match result.and_then(decode::<AgentRun>) {
+                    Ok(run) => this.track_run(review.scope_key, review.request, run, window, cx),
+                    Err(error) => {
+                        this.show_error(error, cx);
+                        if this.agents.open_thread.as_ref() == Some(&thread.id)
+                            && this.agents.reply.read(cx).value().is_empty()
+                        {
+                            this.agents.reply.update(cx, |input, cx| {
+                                input.set_value(question.clone(), window, cx)
+                            });
+                        } else {
+                            this.agents
+                                .drafts
+                                .entry(format!("thread\0{}", thread.id))
+                                .or_insert(question);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
     pub(super) fn prompt_kind(&self) -> PromptKind {
         if self
             .agents
@@ -1153,5 +1321,111 @@ mod tests {
         );
         cx.simulate_keystrokes("cmd-2");
         assert_eq!(kind(cx), PromptKind::Ask);
+    }
+
+    fn turn(id: &str, question: &str, answer: &str) -> ThreadTurn {
+        ThreadTurn {
+            id: id.into(),
+            question: question.into(),
+            provider: "codex".into(),
+            status: "completed".into(),
+            events: vec![AgentEvent {
+                kind: "message".into(),
+                text: answer.into(),
+            }],
+        }
+    }
+
+    #[gpui::test]
+    fn open_threads_show_every_turn_and_take_follow_ups_while_current(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt;
+
+        let (view, cx) = app(cx, |app| {
+            reviewing(app);
+            let mut current = thread(
+                "current",
+                Some(comment("c", 2, 2, "sent", "current").selection),
+                "current",
+            );
+            current.turns = vec![
+                turn("t1", "Question current", "First answer"),
+                turn("t2", "And then?", "Second answer"),
+            ];
+            let mut stale = thread("stale", None, "");
+            stale.head_sha = "earlier".into();
+            stale.turns = vec![turn("t3", "Question stale", "Old answer")];
+            app.state.threads = vec![current, stale];
+            app.agents.panel_open = true;
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("copy-answer-t1-0").is_none());
+        assert!(cx.update(|window, _| window.try_find_by_label("Ask a follow-up").is_none()));
+
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.toggle_thread("current".into(), window, cx)
+            })
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("copy-answer-t1-0").is_some());
+        assert!(cx.debug_bounds("copy-answer-t2-0").is_some());
+        assert!(cx.update(|window, _| window.try_find_by_label("Ask a follow-up").is_some()));
+
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.agents
+                    .reply
+                    .update(cx, |input, cx| input.set_value("Draft", window, cx));
+                app.toggle_thread("stale".into(), window, cx);
+            })
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("copy-answer-t3-0").is_some());
+        assert!(
+            cx.update(|window, _| window.try_find_by_label("Ask a follow-up").is_none()),
+            "earlier revisions take no follow-ups"
+        );
+
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.toggle_thread("current".into(), window, cx)
+            })
+        });
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).agents.reply.read(cx).value().to_string()),
+            "Draft"
+        );
+    }
+
+    #[gpui::test]
+    fn linked_source_selects_current_lines_and_rejects_earlier_ones(cx: &mut TestAppContext) {
+        let (view, cx) = app(cx, reviewing);
+        show_diff(&view, cx);
+        let selection = comment("c", 2, 3, "sent", "current").selection;
+
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.jump_to_code(selection.clone(), "current".into(), window, cx)
+            })
+        });
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            let selected = app.diff_state(cx).read(cx).selected_lines();
+            assert_eq!(
+                selected,
+                Some(DiffLineRange::new("a.rs", DiffSide::Modified, 2, 3))
+            );
+            assert_eq!(last_toast(app, cx), None);
+        });
+
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.jump_to_code(selection, "earlier".into(), window, cx)
+            })
+        });
+        assert_eq!(
+            cx.update(|_, cx| last_toast(view.read(cx), cx)).as_deref(),
+            Some("This conversation refers to an earlier version of the file.")
+        );
     }
 }

@@ -5,10 +5,11 @@ use controls::*;
 use gpui_kit::{
     assets::IconName,
     component::{
-        Sizable, Size,
+        Icon, Sizable, Size,
         input::Textarea,
         spinner::Spinner,
         tab::{Tab, TabBar},
+        text::TextView,
     },
 };
 
@@ -274,30 +275,234 @@ impl Sift {
         )
     }
 
+    fn source_link(
+        &self,
+        id: String,
+        selection: Option<&Selection>,
+        digest: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(selection) =
+            selection.filter(|selection| selection.scope != SelectionScope::Review)
+        else {
+            return div()
+                .text_color(rgb(palette().muted))
+                .child("Entire review")
+                .into_any_element();
+        };
+        let current = selection.scope == SelectionScope::File
+            || self
+                .patches
+                .get(&selection.path)
+                .is_some_and(|patch| Some(patch.digest.as_str()) == digest);
+        let source = selection.clone();
+        let digest = digest.unwrap_or_default().to_owned();
+        row()
+            .min_w_0()
+            .gap(px(UI_SPACING))
+            .child(
+                div()
+                    .id(SharedString::from(id))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(if current { palette().blue } else { palette().muted }))
+                    .when(current, |d| {
+                        d.cursor_pointer()
+                            .hover(|d| d.underline())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.jump_to_code(source.clone(), digest.clone(), window, cx)
+                            }))
+                    })
+                    .child(selection.label()),
+            )
+            .when(!current, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(palette().muted))
+                        .child("· earlier revision"),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn conversation(&self, thread: &ReviewThread, open: bool) -> Div {
+        let mut body = column().gap(px(UI_SPACING)).min_w_0();
+        let turns: Vec<_> = if open {
+            thread.turns.iter().collect()
+        } else {
+            thread.turns.last().into_iter().collect()
+        };
+        for (index, turn) in turns.into_iter().enumerate() {
+            if open && index > 0 {
+                body = body.child(
+                    div()
+                        .pt(px(UI_SPACING))
+                        .border_t_1()
+                        .border_color(rgb(palette().border))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(turn.question.clone()),
+                );
+            }
+            let run = self.agents.runs.get(&turn.id);
+            let events = run.map_or(&turn.events, |run| &run.events);
+            let running = run.is_some_and(AgentRun::is_active);
+            let messages: Vec<_> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| event.kind != "activity")
+                .collect();
+            if running {
+                if let Some(activity) = events.iter().rev().find(|event| event.kind == "activity") {
+                    body = body.child(
+                        div()
+                            .truncate()
+                            .text_color(rgb(palette().muted))
+                            .child(activity.text.chars().take(160).collect::<String>()),
+                    );
+                }
+            }
+            let messages = if open {
+                messages
+            } else {
+                messages.into_iter().rev().take(1).collect()
+            };
+            for (event_index, event) in messages {
+                let error = event.kind == "error";
+                if !open {
+                    let mut text: String = event.text.chars().take(240).collect();
+                    if event.text.chars().count() > 240 {
+                        text.push('…');
+                    }
+                    body = body.child(
+                        div()
+                            .text_color(rgb(if error { palette().danger } else { palette().text }))
+                            .child(text),
+                    );
+                    continue;
+                }
+                let id = format!("{}-{event_index}", turn.id);
+                body = body.child(
+                    column()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .when(error, |d| d.text_color(rgb(palette().danger)))
+                        .child(
+                            TextView::markdown(
+                                SharedString::from(format!("answer-{id}")),
+                                event.text.clone(),
+                            )
+                            .selectable(true),
+                        )
+                        .when(!error, |d| {
+                            d.child(row().justify_end().child(CopyButton::new(
+                                format!("copy-answer-{id}"),
+                                event.text.clone(),
+                                "Copy answer",
+                            )))
+                        }),
+                );
+            }
+        }
+        body
+    }
+
+    fn approvals(&self, run: &AgentRun, cx: &mut Context<Self>) -> Vec<Div> {
+        run.approvals
+            .iter()
+            .map(|approval| {
+                let (allow_run, deny_run) = (run.id.clone(), run.id.clone());
+                let (allow, deny) = (approval.id.clone(), approval.id.clone());
+                column()
+                    .gap(px(UI_SPACING))
+                    .p(px(UI_SPACING * 2.))
+                    .rounded(px(CONTROL_RADIUS))
+                    .bg(rgb(palette().surface))
+                    .border_1()
+                    .border_color(rgb(palette().warning))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(approval.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family("Menlo")
+                            .text_size(px(11.))
+                            .text_color(rgb(palette().muted))
+                            .child(approval.detail.clone()),
+                    )
+                    .child(
+                        row()
+                            .justify_end()
+                            .gap(px(UI_SPACING))
+                            .child(
+                                pill_button(SharedString::from(format!("deny-{deny}")), "Deny", None)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.respond_to_approval(
+                                            deny_run.clone(),
+                                            deny.clone(),
+                                            false,
+                                            window,
+                                            cx,
+                                        )
+                                    })),
+                            )
+                            .child(
+                                pill_button(SharedString::from(format!("allow-{allow}")), "Allow once", None)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.respond_to_approval(
+                                            allow_run.clone(),
+                                            allow.clone(),
+                                            true,
+                                            window,
+                                            cx,
+                                        )
+                                    })),
+                            ),
+                    )
+            })
+            .collect()
+    }
+
+    fn reply_box(&self, thread: &ReviewThread, busy: bool, cx: &mut Context<Self>) -> Div {
+        column()
+            .key_context("SiftThread")
+            .gap(px(UI_SPACING))
+            .on_action(cx.listener(|this, _: &Submit, window, cx| this.reply_thread(window, cx)))
+            .child(
+                Textarea::new(&self.agents.reply)
+                    .accessibility_id(SharedString::from(format!("reply-{}", thread.id)))
+                    .aria_label("Ask a follow-up")
+                    .h(px(56.))
+                    .disabled(self.submitting),
+            )
+            .child(
+                row().justify_end().child(
+                    pill_button(
+                        "reply-thread",
+                        if busy { "Queue follow-up" } else { "Send" },
+                        None,
+                    )
+                    .disabled(self.submitting || self.loading || self.patch_loading)
+                    .on_click(cx.listener(|this, _, window, cx| this.reply_thread(window, cx))),
+                ),
+            )
+    }
+
     fn thread_card(&self, thread: &ReviewThread, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self.agents.open_thread.as_deref() == Some(thread.id.as_str());
         let run = self.agents.active_run(&thread.id).cloned();
-        let turn = thread.turns.last();
         let status = run
             .as_ref()
             .map(|run| run.status.as_str())
-            .or(turn.map(|turn| turn.status.as_str()))
+            .or(thread.turns.last().map(|turn| turn.status.as_str()))
             .unwrap_or("running");
-        let events = run
-            .as_ref()
-            .map(|run| run.events.clone())
-            .or(turn.map(|turn| turn.events.clone()))
-            .unwrap_or_default();
-        let reply = events
-            .iter()
-            .rev()
-            .find(|event| event.kind != "activity")
-            .map(|event| (event.kind == "error", event.text.clone()));
-        let activity = events
-            .iter()
-            .rev()
-            .find(|event| event.kind == "activity")
-            .map(|event| event.text.clone());
         let active = run.is_some();
+        let question = thread.is_question();
+        let can_reply = question && !thread.is_archived() && self.thread_is_current(thread);
+        let changes = thread.changes();
+        let toggle = thread.id.clone();
 
         card()
             .id(SharedString::from(format!("thread-{}", thread.id)))
@@ -305,119 +510,88 @@ impl Sift {
                 let id = thread.id.clone();
                 move || format!("thread-{id}")
             })
+            .when(open, |d| d.border_color(rgb(palette().focus)))
             .child(
-                row()
-                    .min_w_0()
-                    .child(div().flex_shrink_0().text_color(rgb(palette().blue)).child(
-                        if thread.is_question() {
-                            "Question"
-                        } else {
-                            "Agent change"
-                        },
-                    ))
+                column()
+                    .id(SharedString::from(format!("thread-header-{}", thread.id)))
+                    .gap(px(UI_SPACING))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_thread(toggle.clone(), window, cx)
+                    }))
                     .child(
-                        div()
-                            .flex_1()
+                        row()
                             .min_w_0()
-                            .truncate()
-                            .text_color(rgb(palette().muted))
+                            .gap(px(UI_SPACING))
                             .child(
-                                thread
-                                    .selection
-                                    .as_ref()
-                                    .map(Selection::label)
-                                    .unwrap_or_else(|| "Entire review".into()),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(rgb(palette().blue))
+                                    .child(if question { "Question" } else { "Agent change" }),
+                            )
+                            .when(active, |d| d.child(Spinner::new().with_size(Size::Small)))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(if status == "failed" {
+                                        palette().danger
+                                    } else {
+                                        palette().muted
+                                    }))
+                                    .child(status_label(status)),
+                            )
+                            .child(
+                                Icon::new(if open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(12.))
+                                .text_color(rgb(palette().muted)),
                             ),
                     )
                     .child(
-                        row()
-                            .flex_shrink_0()
-                            .gap(px(UI_SPACING))
-                            .text_color(rgb(palette().muted))
-                            .when(active, |d| d.child(Spinner::new().with_size(Size::Small)))
-                            .child(status_label(status)),
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(thread.body.clone()),
                     ),
             )
-            .child(div().child(thread.body.clone()))
-            .when_some(reply, |d, (error, text)| {
-                d.child(
-                    div()
-                        .text_color(rgb(if error { palette().danger } else { palette().text }))
-                        .child(text),
-                )
+            .when(changes.is_empty() || !open, |d| {
+                d.child(self.source_link(
+                    format!("source-{}", thread.id),
+                    thread.target.as_ref().map(|t| &t.selection),
+                    thread.target.as_ref().and_then(|t| t.digest.as_deref()),
+                    cx,
+                ))
             })
-            .when(active, |d| {
-                d.when_some(activity, |d, activity| {
-                    d.child(div().truncate().text_color(rgb(palette().muted)).child(activity))
-                })
+            .when(open, |d| {
+                d.children(changes.iter().map(|change| {
+                    column()
+                        .gap(px(2.))
+                        .child(div().child(change.body.clone()))
+                        .child(self.source_link(
+                            format!("change-source-{}-{}", thread.id, change.id),
+                            Some(&change.selection),
+                            Some(&change.digest),
+                            cx,
+                        ))
+                }))
             })
+            .child(self.conversation(thread, open))
+            .when_some(run.clone(), |d, run| d.children(self.approvals(&run, cx)))
             .when_some(run, |d, run| {
                 let stop = run.id.clone();
-                d.children(run.approvals.iter().map(|approval| {
-                    let (allow_run, deny_run) = (run.id.clone(), run.id.clone());
-                    let (allow, deny) = (approval.id.clone(), approval.id.clone());
-                    column()
-                        .gap(px(UI_SPACING))
-                        .p(px(UI_SPACING * 2.))
-                        .rounded(px(CONTROL_RADIUS))
-                        .bg(rgb(palette().surface))
-                        .border_1()
-                        .border_color(rgb(palette().warning))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(approval.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .font_family("Menlo")
-                                .text_size(px(11.))
-                                .text_color(rgb(palette().muted))
-                                .child(approval.detail.clone()),
-                        )
-                        .child(
-                            row()
-                                .justify_end()
-                                .gap(px(UI_SPACING))
-                                .child(
-                                    pill_button(SharedString::from(format!("deny-{deny}")), "Deny", None)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.respond_to_approval(
-                                                deny_run.clone(),
-                                                deny.clone(),
-                                                false,
-                                                window,
-                                                cx,
-                                            )
-                                        })),
-                                )
-                                .child(
-                                    pill_button(
-                                        SharedString::from(format!("allow-{allow}")),
-                                        "Allow once",
-                                        None,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.respond_to_approval(
-                                                allow_run.clone(),
-                                                allow.clone(),
-                                                true,
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                                ),
-                        )
-                }))
-                .child(row().justify_end().child(
+                d.child(row().justify_end().child(
                     pill_button(SharedString::from(format!("stop-{stop}")), "Stop", None).on_click(
                         cx.listener(move |this, _, window, cx| {
                             this.cancel_run(stop.clone(), window, cx)
                         }),
                     ),
                 ))
+            })
+            .when(open && can_reply, |d| {
+                d.child(self.reply_box(thread, active, cx))
             })
     }
 
