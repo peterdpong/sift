@@ -92,6 +92,14 @@ impl Render for Sift {
         self.diff.update(cx, |diff, cx| diff.sync_status(DiffViewStatus {
             path: self.file.clone(), loading: self.loading || self.patch_loading, files,
         }, cx));
+        let annotations = self.diff_annotations();
+        // Annotations render app state the diff doesn't observe, so a cached diff would go stale.
+        let diff = if annotations.is_empty() {
+            self.diff.clone().cached(StyleRefinement::default().size_full()).into_any_element()
+        } else {
+            row().items_start().gap_0().size_full().child(self.diff.clone()).into_any_element()
+        };
+        self.diff.update(cx, |diff, cx| diff.set_annotations(annotations, cx));
 
         let content =
             if self.review.is_some() {
@@ -112,7 +120,7 @@ impl Render for Sift {
                                     .flex_1()
                                     .min_w_0()
                                     .h_full()
-                                    .child(self.diff.clone().cached(StyleRefinement::default().size_full())),
+                                    .child(diff),
                             ),
                     )
                     .into_any_element()
@@ -274,7 +282,7 @@ impl Render for Sift {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::Sift;
     use crate::app::controls::MOTION_DURATION;
     use crate::app::{FileList, DiffView};
@@ -312,7 +320,7 @@ mod tests {
     }
 
     // Keep UI tests independent of the user's persisted workspace and backend.
-    fn fixture(window: &mut Window, cx: &mut Context<Sift>) -> Sift {
+    pub(in crate::app) fn fixture(window: &mut Window, cx: &mut Context<Sift>) -> Sift {
         let files: Vec<_> = (0..20_000)
             .map(|index| File {
                 path: format!("file{index:05}.rs"),
@@ -350,6 +358,7 @@ mod tests {
             loading_patches: Default::default(),
             diff,
             file_list,
+            agents: Default::default(),
             commit_picker: Default::default(),
             pull_requests: Default::default(),
             without_pull_request: Default::default(),

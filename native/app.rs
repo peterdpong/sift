@@ -15,6 +15,7 @@ use std::{
     path::PathBuf,
 };
 
+mod agents;
 mod branch_comparison;
 mod command_palette;
 mod commits;
@@ -116,6 +117,7 @@ pub struct Sift {
     loading_patches: HashSet<String>,
     diff: Entity<DiffView>,
     file_list: Entity<FileList>,
+    agents: agents::Agents,
     commit_picker: CommitPicker,
     /// Pull request details by review key, which stays the same across commit selections.
     pull_requests: HashMap<String, PullRequest>,
@@ -204,6 +206,7 @@ impl Sift {
             loading_patches: HashSet::new(),
             diff,
             file_list,
+            agents: agents::Agents::default(),
             commit_picker: CommitPicker::default(),
             pull_requests: HashMap::new(),
             without_pull_request: Default::default(),
@@ -259,6 +262,7 @@ impl Sift {
             }
 
             app.start_working_tree_updates(window, cx);
+            app.load_providers(window, cx);
         }
 
         app
@@ -270,6 +274,14 @@ impl Sift {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<Subscription> {
+        let owner = cx.weak_entity();
+        diff.update(cx, |diff, _| {
+            diff.set_annotation_renderer(std::rc::Rc::new(move |annotation, window, cx| {
+                owner
+                    .update(cx, |this, cx| this.render_annotation(annotation, window, cx))
+                    .unwrap_or_else(|_| div().into_any_element())
+            }))
+        });
         vec![
             cx.subscribe_in(file_list, window, |this, _, event, window, cx| {
                 let FileListEvent::Selected(path) = event;

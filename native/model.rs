@@ -405,6 +405,11 @@ impl ReviewThread {
             ReviewThreadKind::Question { .. } => &[],
         }
     }
+
+    /// Whether an agent was asked to address this comment here.
+    pub fn addresses(&self, comment_id: &str) -> bool {
+        self.changes().iter().any(|change| change.id == comment_id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

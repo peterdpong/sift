@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 use super::{CloseFind, FindNext, FindPrevious, controls::*, popover::*};
 use crate::{
-    diff::{Diff, DiffEvent, DiffFile, DiffHunkSeparator, DiffMode, DiffState},
+    diff::{Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHunkSeparator, DiffMode, DiffState},
     theme::*,
 };
 use gpui_kit::assets::IconName;
@@ -14,6 +14,9 @@ const UNCHANGED_LINES_PER_EXPAND: usize = 5;
 const FIND_PADDING: f32 = 4.;
 const FIND_TOP: f32 = 52.;
 const FIND_RIGHT: f32 = UI_SPACING;
+
+pub(super) type AnnotationRenderer =
+    Rc<dyn Fn(&DiffAnnotation, &mut Window, &mut App) -> AnyElement>;
 
 pub(super) enum DiffViewEvent {
     ToggleViewed(String),
@@ -47,6 +50,8 @@ pub(super) struct DiffView {
     find_open: bool,
     find_status: (SharedString, usize),
     _find_subscription: Option<Subscription>,
+    annotations: Vec<DiffAnnotation>,
+    annotation_renderer: Option<AnnotationRenderer>,
     _state_subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +81,8 @@ impl DiffView {
             find_open: false,
             find_status: Default::default(),
             _find_subscription: None,
+            annotations: Vec::new(),
+            annotation_renderer: None,
             _state_subscriptions: subscriptions,
         }
     }
@@ -92,6 +99,21 @@ impl DiffView {
     pub(super) fn sync_status(&mut self, status: DiffViewStatus, cx: &mut Context<Self>) {
         if self.status != status {
             self.status = status;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_annotation_renderer(&mut self, render: AnnotationRenderer) {
+        self.annotation_renderer = Some(render);
+    }
+
+    pub(super) fn set_annotations(&mut self, annotations: Vec<DiffAnnotation>, cx: &mut Context<Self>) {
+        let unchanged = self.annotations.len() == annotations.len()
+            && self.annotations.iter().zip(&annotations).all(|(old, new)| {
+                old.id() == new.id() && old.path() == new.path() && old.position() == new.position()
+            });
+        if !unchanged {
+            self.annotations = annotations;
             cx.notify();
         }
     }
@@ -461,6 +483,10 @@ impl Render for DiffView {
                 .hunk_separator(DiffHunkSeparator::Simple)
                 .soft_wrap(self.wrap)
                 .text_size(px(12.))
+                .annotations(self.annotations.clone())
+                .when_some(self.annotation_renderer.clone(), |diff, render| {
+                    diff.render_annotation(move |annotation, window, cx| render(annotation, window, cx))
+                })
                 .on_add_annotation(move |range, _, cx| {
                     state.update(cx, |diff, cx| {
                         diff.set_selected_lines(Some(range.clone()), cx)
