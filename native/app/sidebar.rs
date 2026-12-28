@@ -1143,6 +1143,40 @@ impl Sift {
         }
     }
 
+    fn clear_custom_tabs(&mut self, repo: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_busy || self.loading {
+            return;
+        }
+        let Some(project) = self.workspace.project(repo) else {
+            return;
+        };
+        let local = self.queue.local.get(repo);
+        let prs = self.queue.pull_requests.get(repo);
+        let ids: Vec<String> = custom_tabs(project, local, prs)
+            .into_iter()
+            .map(|tab| tab.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        if self.queue.row_menu.as_ref().is_some_and(|menu| {
+            matches!(&menu.target, RowMenuTarget::CustomTab { id, .. } if ids.contains(id))
+        }) {
+            self.close_row_menu(window, cx);
+        }
+        let active_removed = self
+            .workspace
+            .active_tab_id
+            .as_deref()
+            .is_some_and(|active| ids.iter().any(|id| id == active));
+        self.workspace_action(
+            json!({ "type": "closeTabs", "ids": ids }),
+            active_removed,
+            window,
+            cx,
+        );
+    }
+
     fn delete_local_branch(
         &mut self,
         repo: String,
@@ -2422,8 +2456,9 @@ impl Sift {
                         cx,
                     )
                     .into_any_element(),
-                QueueSection::Custom => self
-                    .section_header(
+                QueueSection::Custom => {
+                    let clear_repo = repo.to_string();
+                    self.section_header(
                         "section-custom",
                         "Custom",
                         *count,
@@ -2432,10 +2467,23 @@ impl Sift {
                             this.queue.custom_collapsed = !this.queue.custom_collapsed;
                             cx.notify();
                         },
-                        None,
+                        Some(
+                            icon_pill_button(
+                                "clear-custom-tabs",
+                                "Clear custom diffs",
+                                IconName::Trash,
+                            )
+                            .debug_selector(|| "clear-custom-tabs".into())
+                            .disabled(self.workspace_busy || self.loading)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.clear_custom_tabs(&clear_repo, window, cx);
+                            }))
+                            .into_any_element(),
+                        ),
                         cx,
                     )
-                    .into_any_element(),
+                    .into_any_element()
+                }
             },
 
             QueueEntry::StatusMessage(text) => div()

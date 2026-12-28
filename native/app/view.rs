@@ -2136,4 +2136,114 @@ mod tests {
             "CopyFilePath posts an info toast"
         );
     }
+
+    #[gpui::test]
+    fn clear_custom_tabs_button_removes_all_custom_diffs_and_keeps_queue_tabs(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::model::{LocalBranchItem, LocalQueue, ReviewRequest, WorkingTreeQueueItem};
+        use crate::workspace_state::{Project, ReviewTab, TabKind};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+
+        let tab = |id: &str, kind: TabKind, label: &str, head: Option<&str>| ReviewTab {
+            id: id.into(),
+            kind,
+            label: label.into(),
+            request: ReviewRequest {
+                repo: "/repo".into(),
+                base: Some("main".into()),
+                head: head.map(ToOwned::to_owned),
+                mode: Some(if kind == TabKind::Current {
+                    "working".into()
+                } else {
+                    "branch".into()
+                }),
+                commit_range: None,
+            },
+            scope_key: None,
+            head_sha: None,
+            file: None,
+        };
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = fixture(window, cx);
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: Some("custom-2".into()),
+                tabs: vec![
+                    tab("current", TabKind::Current, "Working tree", None),
+                    tab(
+                        "queued-branch",
+                        TabKind::Branch,
+                        "feature/queued",
+                        Some("refs/heads/feature/queued"),
+                    ),
+                    tab(
+                        "custom-1",
+                        TabKind::Branch,
+                        "old-branch",
+                        Some("refs/heads/old-branch"),
+                    ),
+                    tab(
+                        "custom-2",
+                        TabKind::Pr,
+                        "PR #99",
+                        Some("refs/sift/org/repo/99/head"),
+                    ),
+                ],
+            }];
+            app.workspace.active_tab_id = Some("current".into());
+            app.queue.local.insert(
+                "/repo".into(),
+                LocalQueue {
+                    repo: "/repo".into(),
+                    default_base: "origin/main".into(),
+                    working_tree: WorkingTreeQueueItem {
+                        branch: "main".into(),
+                        sha: "1111111111111111".into(),
+                        ..Default::default()
+                    },
+                    branches: vec![LocalBranchItem {
+                        name: "feature/queued".into(),
+                        ref_name: "refs/heads/feature/queued".into(),
+                        sha: "2222222222222222".into(),
+                        ahead: 1,
+                        ..Default::default()
+                    }],
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        let clear_btn = cx
+            .debug_bounds("clear-custom-tabs")
+            .expect("custom section shows clear button");
+        cx.simulate_click(clear_btn.center(), Default::default());
+        draw(cx);
+
+        cx.update(|_, cx| {
+            let app = view.read(cx);
+            let remaining: Vec<_> = app.workspace.projects[0]
+                .tabs
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect();
+            assert_eq!(remaining, vec!["current", "queued-branch"]);
+            assert_eq!(app.workspace.active_tab_id.as_deref(), Some("current"));
+            assert_eq!(
+                app.workspace.projects[0].last_tab_id.as_deref(),
+                Some("current")
+            );
+        });
+        assert!(cx.debug_bounds("clear-custom-tabs").is_none());
+        assert!(cx.debug_bounds("section-custom").is_none());
+    }
 }

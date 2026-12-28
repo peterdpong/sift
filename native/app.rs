@@ -559,6 +559,15 @@ impl Sift {
                     self.workspace.close_tab(id);
                 }
             }
+            Some("closeTabs") => {
+                if let Some(ids) = action["ids"].as_array() {
+                    let ids: Vec<String> = ids
+                        .iter()
+                        .filter_map(|id| id.as_str().map(ToOwned::to_owned))
+                        .collect();
+                    self.workspace.close_tabs(&ids);
+                }
+            }
             Some("removeProject") => {
                 if let Some(repo) = action["repo"].as_str() {
                     self.workspace.remove_project(repo);

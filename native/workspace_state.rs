@@ -237,6 +237,55 @@ impl WorkspaceState {
         }
     }
 
+    pub fn close_tabs(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let removed: std::collections::HashSet<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| {
+                self.tabs()
+                    .any(|tab| tab.id == *id && tab.kind != TabKind::Current)
+            })
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        let active_index = self
+            .active_tab_id
+            .as_deref()
+            .filter(|id| removed.contains(id))
+            .and_then(|active| self.tabs().position(|tab| tab.id == active));
+
+        for project in &mut self.projects {
+            project.tabs.retain(|t| !removed.contains(t.id.as_str()));
+            if project
+                .last_tab_id
+                .as_deref()
+                .is_some_and(|id| removed.contains(id))
+            {
+                project.last_tab_id = project
+                    .tabs
+                    .iter()
+                    .find(|t| t.kind == TabKind::Current)
+                    .or_else(|| project.tabs.first())
+                    .map(|t| t.id.clone());
+            }
+        }
+
+        if let Some(index) = active_index {
+            let remaining: Vec<_> = self.tabs().map(|t| t.id.clone()).collect();
+            self.active_tab_id = remaining
+                .get(
+                    index
+                        .saturating_sub(1)
+                        .min(remaining.len().saturating_sub(1)),
+                )
+                .cloned();
+        }
+    }
+
     #[allow(dead_code)]
     pub fn remove_project(&mut self, repo: &str) {
         self.projects.retain(|p| p.repo != repo);
@@ -481,6 +530,42 @@ mod tests {
         workspace.remove_project("/a");
         assert!(workspace.projects.is_empty());
         assert_eq!(workspace.active_tab_id, None);
+    }
+
+    #[test]
+    fn close_tabs_removes_selected_tabs_preserves_current_and_selects_neighbour() {
+        let mut workspace = WorkspaceState::default();
+        let current = workspace.remember_review(
+            &review("/a", "HEAD", "working"),
+            &ReviewRequest::working_tree("/a"),
+        );
+        let kept = workspace.remember_review(
+            &review("/a", "feature/keep", "branch"),
+            &open("/a", Some("feature/keep")),
+        );
+        let first_custom = workspace.remember_review(
+            &review("/a", "old-one", "branch"),
+            &open("/a", Some("old-one")),
+        );
+        let second_custom = workspace.remember_review(
+            &review("/a", "old-two", "branch"),
+            &open("/a", Some("old-two")),
+        );
+
+        workspace.close_tabs(&[current.clone(), first_custom, second_custom]);
+        assert_eq!(
+            workspace.projects[0]
+                .tabs
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![current.as_str(), kept.as_str()]
+        );
+        assert_eq!(workspace.active_tab_id.as_deref(), Some(kept.as_str()));
+        assert_eq!(
+            workspace.projects[0].last_tab_id.as_deref(),
+            Some(current.as_str())
+        );
     }
 
     #[test]
