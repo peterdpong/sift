@@ -1340,6 +1340,110 @@ mod tests {
     }
 
     #[gpui::test]
+    fn pull_request_order_setting_reorders_sidebar_rows_and_saves(cx: &mut TestAppContext) {
+        use crate::model::{PullRequestQueue, PullRequestQueueItem, PullRequestQueueRole};
+        use crate::workspace_state::Project;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::diff::init(cx);
+            crate::theme::init(cx);
+        });
+        let data_dir =
+            std::env::temp_dir().join(format!("sift-pr-order-{}", std::process::id()));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut app = Sift {
+                data_dir: data_dir.clone(),
+                ..fixture(window, cx)
+            };
+            app.workspace.projects = vec![Project {
+                repo: "/repo".into(),
+                name: "sift".into(),
+                collapsed: false,
+                last_tab_id: None,
+                tabs: Vec::new(),
+            }];
+            app.queue.pull_requests.insert(
+                "/repo".into(),
+                PullRequestQueue {
+                    repo: "/repo".into(),
+                    items: vec![
+                        PullRequestQueueItem {
+                            number: 42,
+                            title: "Authored older".into(),
+                            url: "https://github.com/org/sift/pull/42".into(),
+                            author: "me".into(),
+                            state: "OPEN".into(),
+                            head_ref_name: "feat/one".into(),
+                            base_ref_name: "main".into(),
+                            updated_at: "2026-06-15T10:00:00Z".into(),
+                            role: PullRequestQueueRole::Authored,
+                            ..Default::default()
+                        },
+                        PullRequestQueueItem {
+                            number: 55,
+                            title: "Review requested newer".into(),
+                            url: "https://github.com/org/sift/pull/55".into(),
+                            author: "teammate".into(),
+                            state: "OPEN".into(),
+                            head_ref_name: "fix/two".into(),
+                            base_ref_name: "main".into(),
+                            updated_at: "2026-06-15T12:00:00Z".into(),
+                            role: PullRequestQueueRole::ReviewRequested,
+                            ..Default::default()
+                        },
+                    ],
+                    unavailable_reason: None,
+                },
+            );
+            app
+        });
+
+        draw(cx);
+        assert!(
+            cx.debug_bounds("queue-pr-row-42").unwrap().top()
+                < cx.debug_bounds("queue-pr-row-55").unwrap().top(),
+            "mine-first default places authored PR before review-requested PR"
+        );
+
+        cx.update(|window, cx| view.update(cx, |app, cx| app.open_settings(window, cx)));
+        draw(cx);
+        cx.executor().advance_clock(MOTION_DURATION);
+        draw(cx);
+
+        let modal = cx.debug_bounds("settings-modal").unwrap();
+        let order = cx.debug_bounds("pull-request-order").unwrap();
+        assert!(
+            order.right() <= modal.right() - px(crate::theme::POPOVER_PADDING),
+            "order control fits inside the settings modal ({:?} vs {:?})",
+            order,
+            modal
+        );
+
+        let reviews_first = cx.debug_bounds("pull-request-order-1").unwrap();
+        cx.simulate_click(reviews_first.center(), Default::default());
+        draw(cx);
+
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).settings.pull_request_order,
+                crate::settings::PullRequestOrder::ReviewsFirst
+            );
+        });
+        assert!(
+            cx.debug_bounds("queue-pr-row-55").unwrap().top()
+                < cx.debug_bounds("queue-pr-row-42").unwrap().top(),
+            "reviews-first places review-requested PR before authored PR"
+        );
+        let saved = crate::client_state::ClientState::load(&data_dir).unwrap();
+        assert_eq!(
+            saved.settings.pull_request_order,
+            crate::settings::PullRequestOrder::ReviewsFirst
+        );
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[gpui::test]
     fn pr_actions_offer_draft_toggle_and_confirm_merges(cx: &mut TestAppContext) {
         use crate::app::pr_actions::MergeMethod;
 

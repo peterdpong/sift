@@ -1,7 +1,7 @@
 use super::controls::*;
 use super::popover::*;
 use super::*;
-use crate::settings::{DiffLayout, Settings, ThemePreference};
+use crate::settings::{DiffLayout, PullRequestOrder, Settings, ThemePreference};
 use crate::theme::*;
 use gpui_kit::{
     assets::IconName,
@@ -246,6 +246,35 @@ impl Sift {
                 )
                 .border_b_0(),
             )
+            .child(section_heading("Pull requests").pt(px(POPOVER_PADDING)))
+            .child(
+                setting_row(
+                    "Order",
+                    segmented(
+                        "pull-request-order",
+                        settings.pull_request_order,
+                        [
+                            (PullRequestOrder::MineFirst, "Mine"),
+                            (PullRequestOrder::ReviewsFirst, "Reviews"),
+                            (PullRequestOrder::Updated, "Updated"),
+                            (PullRequestOrder::Number, "Newest"),
+                        ],
+                        {
+                            let this = cx.entity().downgrade();
+                            move |order, window, cx| {
+                                _ = this.update(cx, |this, cx| {
+                                    this.update_settings(
+                                        |settings| settings.pull_request_order = order,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            }
+                        },
+                    ),
+                )
+                .border_b_0(),
+            )
     }
 
     fn appearance_settings(&self, cx: &mut Context<Self>) -> Div {
@@ -475,6 +504,7 @@ fn segmented<T: Copy + PartialEq + 'static, const N: usize>(
                     let selected = option == value;
                     let on_select = on_select.clone();
                     BaseButton::new((id, index))
+                        .debug_selector(move || format!("{id}-{index}"))
                         .h(px(SEGMENT_HEIGHT))
                         .px(px(10.))
                         .rounded(px(CONTROL_RADIUS - 2.))
